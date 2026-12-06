@@ -54,9 +54,11 @@ SEED_USER_PASSWORD="replace-with-a-local-development-password"
 
 `DATABASE_URL` is the pooled runtime connection. `DIRECT_URL` is used by Prisma
 migrations and should use either Supabase's direct connection or its session
-pooler. `SEED_USER_PASSWORD` remains server-only and powers one-click login for
-the allowlisted demo accounts. URL-encode special characters in database
-passwords.
+pooler. For local PostgreSQL without a pooler, `DIRECT_URL` may use the same
+connection URL as `DATABASE_URL`. Keep them separate when the runtime URL uses a
+transaction pooler. `SEED_USER_PASSWORD` remains server-only and powers
+one-click login for the allowlisted demo accounts. URL-encode special characters
+in database passwords.
 
 Set up the database and start the app:
 
