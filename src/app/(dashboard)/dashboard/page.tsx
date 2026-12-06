@@ -11,7 +11,7 @@ import { requireDashboardRouteAccess } from '@/lib/require-dashboard-route-acces
 import { requireCurrentUser } from '@/lib/current-user';
 import PageHeader from '@/components/common/page-header';
 import { Button } from '@/components/ui/button';
-import Link from 'next/dist/client/link';
+import Link from 'next/link';
 import { canCreateBookingRequest } from '@/features/bookings/permissions';
 import { Plus } from 'lucide-react';
 
