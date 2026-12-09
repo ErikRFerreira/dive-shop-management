@@ -20,10 +20,12 @@ import { db } from '@/lib/db';
 import { requireCurrentUser } from '@/lib/current-user';
 import { addUtcDateOnlyDays } from '@/lib/operational-date';
 
+import { getScheduleAssignmentRoster } from './assignment-queries';
 import {
   canManageScheduleAssignments,
   isAssignableStaffRole,
 } from './permissions';
+import type { ScheduleAssignedStaff } from './types';
 import {
   addScheduledCourseDaySchema,
   addScheduleAssignmentSchema,
@@ -33,22 +35,27 @@ import {
   updateScheduleItemTimeSlotSchema,
 } from './validation';
 
+type ScheduleActionError = {
+  success: false;
+  fieldErrors?: Record<string, string[]>;
+  formError?: string;
+};
+
+type ScheduleAssignmentActionError = ScheduleActionError & { conflict?: true };
+
 export type ScheduleAssignmentActionResult =
-  | { success: true }
-  | {
-      success: false;
-      fieldErrors?: Record<string, string[]>;
-      formError?: string;
-    };
+  | { success: true; roster: ScheduleAssignedStaff[] }
+  | (ScheduleAssignmentActionError & { roster?: ScheduleAssignedStaff[] | null });
 
 export type ScheduleDayActionResult =
   | { success: true }
-  | {
-      success: false;
-      fieldErrors?: Record<string, string[]>;
-      formError?: string;
-      requiresConfirmation?: boolean;
-    };
+  | (ScheduleActionError & { requiresConfirmation?: boolean });
+
+type ScheduleAssignmentRevisionTarget = {
+  scheduleItemId: string;
+  assignmentId: string;
+  expectedRevision: number;
+};
 
 type ScheduleItemAssignmentGuard = {
   id: string;
@@ -114,7 +121,7 @@ function getScheduleValidationErrors(error: {
     fieldErrors: Record<string, string[] | undefined>;
     formErrors: string[];
   };
-}): ScheduleAssignmentActionResult | ScheduleDayActionResult {
+}): ScheduleActionError {
   const flattened = error.flatten();
   const fieldErrors = Object.fromEntries(
     Object.entries(flattened.fieldErrors).filter(
@@ -248,29 +255,22 @@ async function loadScheduleDayGuard(
 }
 
 /**
- * Loads an assignment with the related schedule item and booking status.
+ * Limits a role change or removal to the exact assignment the manager saw.
  *
- * @param assignmentId - Assignment being updated or removed.
- * @returns The assignment and related booking status, or null when missing.
+ * @param target - Validated activity, assignment, and revision from the editor.
+ * @returns A write predicate that also requires an officially scheduled booking.
  */
-async function loadExistingAssignmentGuard(assignmentId: string) {
-  return db.scheduleAssignment.findUnique({
-    where: { id: assignmentId },
-    select: {
-      id: true,
-      scheduleItem: {
-        select: {
-          id: true,
-          bookingRequest: {
-            select: {
-              id: true,
-              status: true,
-            },
-          },
-        },
-      },
+function buildScheduleAssignmentRevisionWhere(
+  target: ScheduleAssignmentRevisionTarget,
+): Prisma.ScheduleAssignmentWhereInput {
+  return {
+    id: target.assignmentId,
+    scheduleItemId: target.scheduleItemId,
+    revision: target.expectedRevision,
+    scheduleItem: {
+      bookingRequest: { status: BookingStatus.SCHEDULED },
     },
-  });
+  };
 }
 
 /**
@@ -285,6 +285,7 @@ function getScheduleStatusError(scheduleItem: ScheduleItemAssignmentGuard) {
     : ({
         success: false,
         formError: 'Only scheduled bookings can have staff assignments changed.',
+        roster: null,
       } satisfies ScheduleAssignmentActionResult);
 }
 
@@ -296,7 +297,7 @@ function getScheduleStatusError(scheduleItem: ScheduleItemAssignmentGuard) {
  */
 async function getAssignableStaffSelectionError(
   userId: string,
-): Promise<ScheduleAssignmentActionResult | null> {
+): Promise<ScheduleAssignmentActionError | null> {
   const selectedUser = await db.user.findUnique({
     where: { id: userId },
     select: {
@@ -473,6 +474,59 @@ function revalidateScheduleAssignmentPaths(bookingId: string) {
 }
 
 /**
+ * Reads the saved roster so managers can see the outcome even if their editor closes.
+ *
+ * @param scheduleItemId - Activity affected by the authorized attempt.
+ * @param error - Optional reason the attempt failed or conflicted.
+ * @returns The outcome and current staff, or an unavailable activity result.
+ */
+async function getScheduleAssignmentResult(
+  scheduleItemId: string,
+  error?: ScheduleAssignmentActionError,
+): Promise<ScheduleAssignmentActionResult> {
+  const activity = await getScheduleAssignmentRoster(scheduleItemId);
+
+  if (!activity) {
+    return {
+      success: false,
+      formError: 'This activity is no longer on the schedule.',
+      roster: null,
+    };
+  }
+
+  if (error) {
+    return { ...error, roster: activity.staff };
+  }
+
+  revalidateScheduleAssignmentPaths(activity.bookingId);
+  return { success: true, roster: activity.staff };
+}
+
+/**
+ * Reports whether the conditional write matched the revision the manager saw.
+ *
+ * @param scheduleItemId - Activity whose roster the manager should review.
+ * @param count - Number of rows matched by the guarded write.
+ * @returns A saved result or a conflict with the latest roster.
+ */
+function getVersionedScheduleAssignmentResult(
+  scheduleItemId: string,
+  count: number,
+) {
+  return getScheduleAssignmentResult(
+    scheduleItemId,
+    count === 0
+      ? {
+          success: false,
+          conflict: true,
+          formError:
+            'This assignment changed or was removed. Review the current staff and try again.',
+        }
+      : undefined,
+  );
+}
+
+/**
  * Adds one staff assignment to a scheduled activity.
  *
  * @param scheduleItemId - Schedule item receiving the staff assignment.
@@ -508,6 +562,7 @@ export async function addScheduleAssignment(
     return {
       success: false,
       formError: 'Scheduled activity not found. Refresh and try again.',
+      roster: null,
     };
   }
 
@@ -516,28 +571,11 @@ export async function addScheduleAssignment(
     return statusError;
   }
 
-  const selectedUser = await db.user.findUnique({
-    where: { id: validation.data.userId },
-    select: {
-      id: true,
-      role: true,
-      isActive: true,
-    },
-  });
-
-  if (!selectedUser) {
-    return {
-      success: false,
-      formError: 'Selected staff member not found. Refresh and try again.',
-    };
-  }
-
-  if (!selectedUser.isActive || !isAssignableStaffRole(selectedUser.role)) {
-    return {
-      success: false,
-      formError:
-        'Only active instructors and divemasters can be assigned to scheduled activities.',
-    };
+  const staffSelectionError = await getAssignableStaffSelectionError(
+    validation.data.userId,
+  );
+  if (staffSelectionError) {
+    return getScheduleAssignmentResult(scheduleItem.id, staffSelectionError);
   }
 
   const existingAssignment = await db.scheduleAssignment.findUnique({
@@ -552,12 +590,13 @@ export async function addScheduleAssignment(
     },
   });
 
+  const duplicateAssignmentError = {
+    success: false,
+    formError: 'This staff member is already assigned to this scheduled activity.',
+  } satisfies ScheduleAssignmentActionError;
+
   if (existingAssignment) {
-    return {
-      success: false,
-      formError:
-        'This staff member is already assigned to this scheduled activity.',
-    };
+    return getScheduleAssignmentResult(scheduleItem.id, duplicateAssignmentError);
   }
 
   try {
@@ -573,18 +612,16 @@ export async function addScheduleAssignment(
       error instanceof Prisma.PrismaClientKnownRequestError &&
       error.code === 'P2002'
     ) {
-      return {
-        success: false,
-        formError:
-          'This staff member is already assigned to this scheduled activity.',
-      };
+      return getScheduleAssignmentResult(
+        scheduleItem.id,
+        duplicateAssignmentError,
+      );
     }
 
     throw error;
   }
 
-  revalidateScheduleAssignmentPaths(scheduleItem.bookingRequest.id);
-  return { success: true };
+  return getScheduleAssignmentResult(scheduleItem.id);
 }
 
 /**
@@ -626,6 +663,7 @@ export async function assignStaffToAllCourseDays(
     return {
       success: false,
       formError: 'Scheduled activity not found. Refresh and try again.',
+      roster: null,
     };
   }
 
@@ -635,18 +673,18 @@ export async function assignStaffToAllCourseDays(
   }
 
   if (!scheduleItem.bookingActivityId || !scheduleItem.bookingActivity) {
-    return {
+    return getScheduleAssignmentResult(scheduleItem.id, {
       success: false,
       formError:
         'This scheduled activity is not linked to a course/activity group.',
-    };
+    });
   }
 
   const staffSelectionError = await getAssignableStaffSelectionError(
     validation.data.userId,
   );
   if (staffSelectionError) {
-    return staffSelectionError;
+    return getScheduleAssignmentResult(scheduleItem.id, staffSelectionError);
   }
 
   const courseDays = await loadCourseAssignmentDays(
@@ -655,11 +693,11 @@ export async function assignStaffToAllCourseDays(
   );
 
   if (courseDays.length <= 1) {
-    return {
+    return getScheduleAssignmentResult(scheduleItem.id, {
       success: false,
       formError:
         'Assign to all course days is only available for multi-day courses.',
-    };
+    });
   }
 
   const assignmentsToCreate = courseDays
@@ -677,25 +715,19 @@ export async function assignStaffToAllCourseDays(
     });
   }
 
-  revalidateScheduleAssignmentPaths(scheduleItem.bookingRequest.id);
-  return { success: true };
+  return getScheduleAssignmentResult(scheduleItem.id);
 }
 
 /**
  * Updates the assignment role for an existing scheduled activity staff member.
  *
- * @param assignmentId - Existing assignment to update.
- * @param role - New assignment role.
- * @returns Success or validation/authorization/business-rule errors.
+ * @param input - Target assignment, displayed revision, and desired role.
+ * @returns The outcome and current roster after an authorized attempt.
  */
 export async function updateScheduleAssignmentRole(
-  assignmentId: string,
-  role: unknown,
+  input: ScheduleAssignmentRevisionTarget & { role: unknown },
 ): Promise<ScheduleAssignmentActionResult> {
-  const validation = updateScheduleAssignmentRoleSchema.safeParse({
-    assignmentId,
-    role,
-  });
+  const validation = updateScheduleAssignmentRoleSchema.safeParse(input);
 
   if (!validation.success) {
     return getScheduleValidationErrors(validation.error);
@@ -706,32 +738,18 @@ export async function updateScheduleAssignmentRole(
     return permissionError;
   }
 
-  const assignment = await loadExistingAssignmentGuard(
-    validation.data.assignmentId,
-  );
-
-  if (!assignment) {
-    return { success: false, formError: 'Schedule assignment not found.' };
-  }
-
-  const statusError = getScheduleStatusError(assignment.scheduleItem);
-  if (statusError) {
-    return statusError;
-  }
-
-  await db.scheduleAssignment.update({
-    where: {
-      id: validation.data.assignmentId,
-    },
+  const { count } = await db.scheduleAssignment.updateMany({
+    where: buildScheduleAssignmentRevisionWhere(validation.data),
     data: {
       role: validation.data.role,
+      revision: { increment: 1 },
     },
   });
 
-  revalidateScheduleAssignmentPaths(
-    assignment.scheduleItem.bookingRequest.id,
+  return getVersionedScheduleAssignmentResult(
+    validation.data.scheduleItemId,
+    count,
   );
-  return { success: true };
 }
 
 /**
@@ -863,13 +881,13 @@ export async function applyScheduleSlotToCourseDays(
 /**
  * Removes an existing staff assignment from a scheduled activity.
  *
- * @param assignmentId - Existing assignment to remove.
- * @returns Success or validation/authorization/business-rule errors.
+ * @param input - Target assignment and displayed revision.
+ * @returns The outcome and current roster after an authorized attempt.
  */
 export async function removeScheduleAssignment(
-  assignmentId: string,
+  input: ScheduleAssignmentRevisionTarget,
 ): Promise<ScheduleAssignmentActionResult> {
-  const validation = removeScheduleAssignmentSchema.safeParse({ assignmentId });
+  const validation = removeScheduleAssignmentSchema.safeParse(input);
 
   if (!validation.success) {
     return getScheduleValidationErrors(validation.error);
@@ -880,29 +898,14 @@ export async function removeScheduleAssignment(
     return permissionError;
   }
 
-  const assignment = await loadExistingAssignmentGuard(
-    validation.data.assignmentId,
-  );
-
-  if (!assignment) {
-    return { success: false, formError: 'Schedule assignment not found.' };
-  }
-
-  const statusError = getScheduleStatusError(assignment.scheduleItem);
-  if (statusError) {
-    return statusError;
-  }
-
-  await db.scheduleAssignment.delete({
-    where: {
-      id: validation.data.assignmentId,
-    },
+  const { count } = await db.scheduleAssignment.deleteMany({
+    where: buildScheduleAssignmentRevisionWhere(validation.data),
   });
 
-  revalidateScheduleAssignmentPaths(
-    assignment.scheduleItem.bookingRequest.id,
+  return getVersionedScheduleAssignmentResult(
+    validation.data.scheduleItemId,
+    count,
   );
-  return { success: true };
 }
 
 /**

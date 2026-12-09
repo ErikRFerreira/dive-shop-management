@@ -8,6 +8,7 @@ import {
 } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
 import * as React from 'react';
+import { Toaster } from 'sonner';
 
 import type {
   AssignableStaff,
@@ -606,6 +607,7 @@ test('hides assignment controls behind manage assignments when staff are assigne
             id: 'assignment-1',
             userId: 'instructor-1',
             role: ScheduleAssignmentRole.LEAD_INSTRUCTOR,
+            revision: 4,
             notes: null,
             user: assignableStaff(),
           },
@@ -651,6 +653,7 @@ test('renders a helpful empty picker state when all available staff are assigned
             id: 'assignment-1',
             userId: 'instructor-1',
             role: ScheduleAssignmentRole.LEAD_INSTRUCTOR,
+            revision: 4,
             notes: null,
             user: assignableStaff(),
           },
@@ -690,7 +693,7 @@ test('does not render assignment controls for read-only users', () => {
 });
 
 test('refreshes the schedule after adding an assignment', async () => {
-  mocks.addScheduleAssignment.mockResolvedValue({ success: true });
+  mocks.addScheduleAssignment.mockResolvedValue({ success: true, roster: [] });
 
   renderScheduleCalendar({
     assignableStaff: [assignableStaff()],
@@ -718,7 +721,7 @@ test('refreshes the schedule after adding an assignment', async () => {
 });
 
 test('refreshes the schedule after assigning staff to all course days', async () => {
-  mocks.assignStaffToAllCourseDays.mockResolvedValue({ success: true });
+  mocks.assignStaffToAllCourseDays.mockResolvedValue({ success: true, roster: [] });
 
   renderScheduleCalendar({
     assignableStaff: [assignableStaff()],
@@ -815,7 +818,7 @@ test('shows pending feedback while adding an assignment', async () => {
 });
 
 test('refreshes the schedule after updating an assignment role', async () => {
-  mocks.updateScheduleAssignmentRole.mockResolvedValue({ success: true });
+  mocks.updateScheduleAssignmentRole.mockResolvedValue({ success: true, roster: [] });
 
   renderScheduleCalendar({
     assignableStaff: [assignableStaff()],
@@ -833,6 +836,7 @@ test('refreshes the schedule after updating an assignment role', async () => {
             id: 'assignment-1',
             userId: 'instructor-1',
             role: ScheduleAssignmentRole.LEAD_INSTRUCTOR,
+            revision: 4,
             notes: null,
             user: assignableStaff(),
           },
@@ -849,15 +853,17 @@ test('refreshes the schedule after updating an assignment role', async () => {
     target: { value: ScheduleAssignmentRole.ASSISTANT_INSTRUCTOR },
   });
 
-  expect(mocks.updateScheduleAssignmentRole).toHaveBeenCalledWith(
-    'assignment-1',
-    ScheduleAssignmentRole.ASSISTANT_INSTRUCTOR,
-  );
+  expect(mocks.updateScheduleAssignmentRole).toHaveBeenCalledWith({
+    scheduleItemId: 'schedule-1',
+    assignmentId: 'assignment-1',
+    expectedRevision: 4,
+    role: ScheduleAssignmentRole.ASSISTANT_INSTRUCTOR,
+  });
   await waitFor(() => expect(mocks.refresh).toHaveBeenCalled());
 });
 
 test('refreshes the schedule after removing an assignment', async () => {
-  mocks.removeScheduleAssignment.mockResolvedValue({ success: true });
+  mocks.removeScheduleAssignment.mockResolvedValue({ success: true, roster: [] });
 
   renderScheduleCalendar({
     assignableStaff: [assignableStaff()],
@@ -875,6 +881,7 @@ test('refreshes the schedule after removing an assignment', async () => {
             id: 'assignment-1',
             userId: 'instructor-1',
             role: ScheduleAssignmentRole.LEAD_INSTRUCTOR,
+            revision: 4,
             notes: null,
             user: assignableStaff(),
           },
@@ -889,6 +896,57 @@ test('refreshes the schedule after removing an assignment', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Manage assignments' }));
   fireEvent.click(screen.getByRole('button', { name: 'Remove Inez Instructor' }));
 
-  expect(mocks.removeScheduleAssignment).toHaveBeenCalledWith('assignment-1');
+  expect(mocks.removeScheduleAssignment).toHaveBeenCalledWith({
+    scheduleItemId: 'schedule-1',
+    assignmentId: 'assignment-1',
+    expectedRevision: 4,
+  });
   await waitFor(() => expect(mocks.refresh).toHaveBeenCalled());
+});
+
+test('keeps the saved roster visible when an activity leaves the filtered calendar', async () => {
+  mocks.addScheduleAssignment.mockResolvedValue({
+    success: true,
+    roster: [
+      { name: 'Ben', role: ScheduleAssignmentRole.LEAD_INSTRUCTOR },
+      { name: 'Carla', role: ScheduleAssignmentRole.ASSISTANT_INSTRUCTOR },
+    ],
+  });
+
+  const props = {
+    assignableStaff: [assignableStaff({ id: 'carla', name: 'Carla' })],
+    canManageAssignments: true,
+    canViewBookingDetails: true,
+  };
+  const { rerender } = render(
+    <>
+      <Toaster />
+      <ScheduleCalendar {...props} events={[scheduleEvent()]} />
+    </>,
+  );
+
+  fireEvent.click(screen.getByRole('button', { name: DEFAULT_EVENT_TITLE }));
+  fireEvent.click(screen.getByRole('button', { name: 'Manage assignments' }));
+  fireEvent.change(screen.getByLabelText('Staff'), {
+    target: { value: 'carla' },
+  });
+  fireEvent.change(screen.getByLabelText('Role'), {
+    target: { value: ScheduleAssignmentRole.ASSISTANT_INSTRUCTOR },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+  await waitFor(() => expect(mocks.refresh).toHaveBeenCalled());
+
+  rerender(
+    <>
+      <Toaster />
+      <ScheduleCalendar {...props} events={[]} />
+    </>,
+  );
+
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(
+    await screen.findByText(
+      'Currently assigned to this activity: Ben (Lead Instructor), Carla (Assistant Instructor).',
+    ),
+  ).toBeTruthy();
 });
