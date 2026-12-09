@@ -18,21 +18,23 @@ export const addScheduleAssignmentSchema = z.object({
   role: z.enum(ScheduleAssignmentRole),
 });
 
-/** Validates input for changing an existing schedule assignment role. */
-export const updateScheduleAssignmentRoleSchema = z.object({
+/** Identifies the assignment and the revision the manager saw when editing. */
+export const removeScheduleAssignmentSchema = z.object({
+  scheduleItemId: z.string().trim().min(1, 'Schedule item ID is required.'),
   assignmentId: z.string().trim().min(1, 'Assignment ID is required.'),
-  role: z.enum(ScheduleAssignmentRole),
+  expectedRevision: z.int32().positive('Assignment revision must be positive.'),
 });
+
+/** Validates a role change against the same target as a removal. */
+export const updateScheduleAssignmentRoleSchema =
+  removeScheduleAssignmentSchema.extend({
+    role: z.enum(ScheduleAssignmentRole),
+  });
 
 /** Validates input for changing a scheduled activity's operational slot. */
 export const updateScheduleItemTimeSlotSchema = z.object({
   scheduleItemId: z.string().trim().min(1, 'Schedule item ID is required.'),
   timeSlot: z.enum(ScheduleTimeSlot),
-});
-
-/** Validates input for removing an existing schedule assignment. */
-export const removeScheduleAssignmentSchema = z.object({
-  assignmentId: z.string().trim().min(1, 'Assignment ID is required.'),
 });
 
 /** Validates input for appending one scheduled day to an activity. */

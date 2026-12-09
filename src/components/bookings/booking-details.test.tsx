@@ -203,7 +203,7 @@ beforeEach(() => {
   mocks.addCustomerToScheduledBooking.mockResolvedValue({ success: true });
   mocks.addScheduledCourseDay.mockResolvedValue({ success: true });
   mocks.applyScheduleSlotToCourseDays.mockResolvedValue({ success: true });
-  mocks.assignStaffToAllCourseDays.mockResolvedValue({ success: true });
+  mocks.assignStaffToAllCourseDays.mockResolvedValue({ success: true, roster: [] });
   mocks.cancelBooking.mockResolvedValue({});
   mocks.removeScheduledCourseDay.mockResolvedValue({ success: true });
   mocks.searchBookingCustomers.mockResolvedValue([]);
@@ -631,15 +631,20 @@ test('renders multiple assigned staff with assignment roles', () => {
     booking: booking({
       scheduleItem: {
         id: 'schedule-1',
+        bookingActivityId: null,
         date: new Date('2026-07-14T00:00:00.000Z'),
         startTime: '08:00',
         timeSlot: ScheduleTimeSlot.AM,
+        activityType: ActivityType.FUN_DIVE,
+        dayNumber: null,
+        totalDays: 1,
         scheduleNotes: null,
         assignments: [
           {
             id: 'assignment-1',
             userId: 'instructor-1',
             role: ScheduleAssignmentRole.LEAD_INSTRUCTOR,
+            revision: 1,
             notes: null,
             user: assignableStaff(),
           },
@@ -647,6 +652,7 @@ test('renders multiple assigned staff with assignment roles', () => {
             id: 'assignment-2',
             userId: 'divemaster-1',
             role: ScheduleAssignmentRole.DIVEMASTER,
+            revision: 1,
             notes: null,
             user: assignableStaff({
               id: 'divemaster-1',
@@ -1230,6 +1236,7 @@ test('confirms assigned scheduled day removal from booking details', async () =>
             id: 'assignment-1',
             userId: 'instructor-1',
             role: ScheduleAssignmentRole.LEAD_INSTRUCTOR,
+            revision: 1,
             notes: null,
             user: assignableStaff(),
           },
