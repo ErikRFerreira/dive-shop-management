@@ -4,6 +4,7 @@ import { Trash2 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useId, useRef, useState, useTransition } from 'react';
 
+import { AssignmentBadge } from '@/components/common/assignment-badge';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import {
@@ -16,6 +17,7 @@ import {
 import {
   removeScheduleAssignment,
   updateScheduleAssignmentRole,
+  type ScheduleAssignmentActionResult,
 } from '@/features/schedule/actions';
 import type { ScheduleAssignmentDetail } from '@/features/schedule/types';
 import { type ScheduleAssignmentRole as ScheduleAssignmentRoleValue } from '@/generated/prisma/enums';
@@ -24,25 +26,27 @@ import {
   assignmentRoles,
   AssignmentActionError,
   handleAssignmentActionResult,
+  handleUnconfirmedAssignmentAttempt,
   selectClass,
 } from './schedule-assignment-utilities';
-import { ScheduleAssignmentBadge } from './schedule-assignments';
 
 type ScheduleAssignmentsListVariant = 'default' | 'compact' | 'dialog';
 
 /**
  * Renders one assigned staff row with optional role update and remove controls.
  *
- * @param props - Assignment detail, management permission state, and display variant.
+ * @param props - Assignment detail, parent activity, permissions, and display variant.
  * @returns A row describing an assigned staff member.
  */
 export function ScheduleAssignmentRow({
   assignment,
   canManageAssignments,
+  scheduleItemId,
   variant,
 }: {
   assignment: ScheduleAssignmentDetail;
   canManageAssignments: boolean;
+  scheduleItemId: string;
   variant: ScheduleAssignmentsListVariant;
 }) {
   const router = useRouter();
@@ -53,13 +57,20 @@ export function ScheduleAssignmentRow({
   const roleSelectId = useId();
   const isCompactLayout = variant === 'compact' || variant === 'dialog';
   const isActionPending = isPending || isActionInFlight;
+  const revisionTarget = {
+    scheduleItemId,
+    assignmentId: assignment.id,
+    expectedRevision: assignment.revision,
+  };
 
   /**
-   * Updates the assignment role through the schedule assignment server action.
+   * Runs an assignment write and reports the server's result after it settles.
    *
-   * @param role - New schedule assignment role selected by the manager.
+   * @param mutate - Role change or removal for the displayed revision.
    */
-  function handleRoleChange(role: ScheduleAssignmentRoleValue) {
+  function runAssignmentMutation(
+    mutate: () => Promise<ScheduleAssignmentActionResult>,
+  ) {
     if (pendingActionRef.current || isActionPending) {
       return;
     }
@@ -69,8 +80,10 @@ export function ScheduleAssignmentRow({
     setError(undefined);
     startTransition(async () => {
       try {
-        const result = await updateScheduleAssignmentRole(assignment.id, role);
+        const result = await mutate();
         handleAssignmentActionResult(result, router.refresh, setError);
+      } catch {
+        handleUnconfirmedAssignmentAttempt(router.refresh, setError);
       } finally {
         pendingActionRef.current = false;
         setIsActionInFlight(false);
@@ -79,25 +92,21 @@ export function ScheduleAssignmentRow({
   }
 
   /**
-   * Removes the current staff assignment through the server action.
+   * Saves a new role only if the displayed assignment revision still matches.
+   *
+   * @param role - The role selected by the manager.
+   */
+  function handleRoleChange(role: ScheduleAssignmentRoleValue) {
+    runAssignmentMutation(() =>
+      updateScheduleAssignmentRole({ ...revisionTarget, role }),
+    );
+  }
+
+  /**
+   * Removes the assignment at the displayed revision.
    */
   function handleRemoveAssignment() {
-    if (pendingActionRef.current || isActionPending) {
-      return;
-    }
-
-    pendingActionRef.current = true;
-    setIsActionInFlight(true);
-    setError(undefined);
-    startTransition(async () => {
-      try {
-        const result = await removeScheduleAssignment(assignment.id);
-        handleAssignmentActionResult(result, router.refresh, setError);
-      } finally {
-        pendingActionRef.current = false;
-        setIsActionInFlight(false);
-      }
-    });
+    runAssignmentMutation(() => removeScheduleAssignment(revisionTarget));
   }
 
   if (isCompactLayout && !canManageAssignments) {
@@ -128,7 +137,11 @@ export function ScheduleAssignmentRow({
           >
             <p className="font-medium">{assignment.user.name}</p>
             {variant === 'default' ? (
-              <ScheduleAssignmentBadge assignment={assignment} />
+              <AssignmentBadge
+                label={formatEnumLabel(assignment.role)}
+                variant="secondary"
+                colorScheme="ocean"
+              />
             ) : null}
           </div>
           {variant === 'default' ? (

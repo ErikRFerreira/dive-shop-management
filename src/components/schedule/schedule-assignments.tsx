@@ -1,6 +1,6 @@
 'use client';
 
-import { Plus, Trash2 } from 'lucide-react';
+import { Plus } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import {
   FormEvent,
@@ -11,10 +11,8 @@ import {
   useTransition,
 } from 'react';
 
-import { AssignmentBadge } from '@/components/common/assignment-badge';
 import { PendingButton } from '@/components/common/pending-button';
 import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import {
   Select,
@@ -26,21 +24,25 @@ import {
 import {
   addScheduleAssignment,
   assignStaffToAllCourseDays,
-  removeScheduleAssignment,
-  updateScheduleAssignmentRole,
   type ScheduleAssignmentActionResult,
 } from '@/features/schedule/actions';
 import type {
   AssignableStaff,
   ScheduleAssignmentDetail,
 } from '@/features/schedule/types';
-import {
-  ScheduleAssignmentRole,
-  type ScheduleAssignmentRole as ScheduleAssignmentRoleValue,
-} from '@/generated/prisma/enums';
+import type { ScheduleAssignmentRole } from '@/generated/prisma/enums';
 import { formatEnumLabel } from '@/lib/format';
 
-const assignmentRoles = Object.values(ScheduleAssignmentRole);
+import { ScheduleAssignmentRow } from './schedule-assignment-row';
+import {
+  assignmentRoles,
+  AssignmentActionError,
+  formatStaffOption,
+  getAvailableAssignableStaff,
+  handleAssignmentActionResult,
+  handleUnconfirmedAssignmentAttempt,
+  selectClass,
+} from './schedule-assignment-utilities';
 
 type ScheduleAssignmentsListProps = {
   assignments: ScheduleAssignmentDetail[];
@@ -53,10 +55,6 @@ type ScheduleAssignmentsListProps = {
   variant?: ScheduleAssignmentsListVariant;
 };
 
-type ScheduleAssignmentBadgeProps = {
-  assignment?: ScheduleAssignmentDetail;
-};
-
 type ScheduleAssignmentFormProps = {
   assignments: ScheduleAssignmentDetail[];
   assignableStaff: AssignableStaff[];
@@ -65,18 +63,9 @@ type ScheduleAssignmentFormProps = {
   variant?: ScheduleAssignmentFormVariant;
 };
 
-type AssignmentActionErrorProps = {
-  message?: string;
-};
-
 type ScheduleAssignmentsListVariant = 'default' | 'compact' | 'dialog';
 type ScheduleAssignmentManagementMode = 'always' | 'collapsible';
 type ScheduleAssignmentFormVariant = 'default' | 'dialog';
-
-/* Shared styling for the compact native selects, matched to the schedule
-   filter controls for visual consistency. */
-const selectClass =
-  'h-9 truncate rounded-lg border border-border bg-background px-2.5 text-sm text-foreground shadow-sm outline-none transition-colors focus:border-primary focus:ring-2 focus:ring-primary/20 [&>span]:truncate';
 
 /**
  * Renders the schedule assignment section for a selected schedule event.
@@ -122,6 +111,7 @@ export function ScheduleAssignmentsList({
                 <ScheduleAssignmentRow
                   assignment={assignment}
                   canManageAssignments={showManagementControls}
+                  scheduleItemId={scheduleItemId}
                   variant={variant}
                 />
               </li>
@@ -148,7 +138,9 @@ export function ScheduleAssignmentsList({
     <section className="space-y-3">
       <div className="flex items-center justify-between gap-3">
         <h3 className="text-sm font-medium">Assigned staff</h3>
-        {assignments.length === 0 ? <ScheduleAssignmentBadge /> : null}
+        {assignments.length === 0 ? (
+          <Badge variant="outline">Unassigned</Badge>
+        ) : null}
       </div>
 
       {assignments.length > 0 ? (
@@ -165,6 +157,7 @@ export function ScheduleAssignmentsList({
               <ScheduleAssignmentRow
                 assignment={assignment}
                 canManageAssignments={showManagementControls}
+                scheduleItemId={scheduleItemId}
                 variant={variant}
               />
             </li>
@@ -183,192 +176,6 @@ export function ScheduleAssignmentsList({
         />
       ) : null}
     </section>
-  );
-}
-
-/**
- * Renders one assignment status badge, or the unassigned state.
- *
- * @param props - Optional assignment to format.
- * @returns A compact badge for assignment status display.
- */
-export function ScheduleAssignmentBadge({
-  assignment,
-}: ScheduleAssignmentBadgeProps) {
-  if (!assignment) {
-    return <Badge variant="outline">Unassigned</Badge>;
-  }
-
-  return (
-    <AssignmentBadge
-      label={formatEnumLabel(assignment.role)}
-      variant="secondary"
-      colorScheme="ocean"
-    />
-  );
-}
-
-/**
- * Renders one assigned staff row with optional role update and remove controls.
- *
- * @param props - Assignment detail, management permission state, and display variant.
- * @returns A row describing an assigned staff member.
- */
-function ScheduleAssignmentRow({
-  assignment,
-  canManageAssignments,
-  variant,
-}: {
-  assignment: ScheduleAssignmentDetail;
-  canManageAssignments: boolean;
-  variant: ScheduleAssignmentsListVariant;
-}) {
-  const router = useRouter();
-  const [isPending, startTransition] = useTransition();
-  const pendingActionRef = useRef(false);
-  const [isActionInFlight, setIsActionInFlight] = useState(false);
-  const [error, setError] = useState<string>();
-  const roleSelectId = useId();
-  const isCompactLayout = variant === 'compact' || variant === 'dialog';
-  const isActionPending = isPending || isActionInFlight;
-
-  /**
-   * Updates the assignment role through the schedule assignment server action.
-   *
-   * @param role - New schedule assignment role selected by the manager.
-   */
-  function handleRoleChange(role: ScheduleAssignmentRoleValue) {
-    if (pendingActionRef.current || isActionPending) {
-      return;
-    }
-
-    pendingActionRef.current = true;
-    setIsActionInFlight(true);
-    setError(undefined);
-    startTransition(async () => {
-      try {
-        const result = await updateScheduleAssignmentRole(assignment.id, role);
-        handleAssignmentActionResult(result, router.refresh, setError);
-      } finally {
-        pendingActionRef.current = false;
-        setIsActionInFlight(false);
-      }
-    });
-  }
-
-  /**
-   * Removes the current staff assignment through the server action.
-   */
-  function handleRemoveAssignment() {
-    if (pendingActionRef.current || isActionPending) {
-      return;
-    }
-
-    pendingActionRef.current = true;
-    setIsActionInFlight(true);
-    setError(undefined);
-    startTransition(async () => {
-      try {
-        const result = await removeScheduleAssignment(assignment.id);
-        handleAssignmentActionResult(result, router.refresh, setError);
-      } finally {
-        pendingActionRef.current = false;
-        setIsActionInFlight(false);
-      }
-    });
-  }
-
-  if (isCompactLayout && !canManageAssignments) {
-    return (
-      <p className="text-sm">
-        {assignment.user.name} <span aria-hidden="true">{'\u2014'}</span>{' '}
-        {formatEnumLabel(assignment.role)}
-      </p>
-    );
-  }
-
-  return (
-    <div className="space-y-3">
-      <div
-        className={
-          isCompactLayout
-            ? 'grid gap-3 sm:grid-cols-[minmax(0,1fr)_12rem_auto] sm:items-center'
-            : 'flex flex-wrap items-start justify-between gap-3'
-        }
-      >
-        <div className="min-w-0 space-y-1">
-          <div
-            className={
-              isCompactLayout
-                ? 'min-h-9 content-center'
-                : 'flex flex-wrap items-center gap-2'
-            }
-          >
-            <p className="font-medium">{assignment.user.name}</p>
-            {variant === 'default' ? (
-              <ScheduleAssignmentBadge assignment={assignment} />
-            ) : null}
-          </div>
-          {variant === 'default' ? (
-            <p className="wrap-break-word text-sm text-muted-foreground">
-              {formatEnumLabel(assignment.user.role)}
-              {assignment.user.email ? ` / ${assignment.user.email}` : ''}
-            </p>
-          ) : null}
-        </div>
-
-        {canManageAssignments ? (
-          <div
-            className={
-              isCompactLayout ? 'grid gap-1' : 'grid gap-2 sm:max-w-64'
-            }
-          >
-            <Label
-              className={isCompactLayout ? 'sr-only' : undefined}
-              htmlFor={roleSelectId}
-            >
-              Assignment role
-            </Label>
-            <Select
-              disabled={isActionPending}
-              onValueChange={handleRoleChange}
-              value={assignment.role}
-            >
-              <SelectTrigger id={roleSelectId} className={selectClass}>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {assignmentRoles.map((role) => (
-                  <SelectItem key={role} value={role}>
-                    {formatEnumLabel(role)}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-        ) : null}
-
-        {canManageAssignments ? (
-          <Button
-            aria-label={`Remove ${assignment.user.name}`}
-            className={
-              isCompactLayout
-                ? 'justify-self-start sm:justify-self-end'
-                : undefined
-            }
-            disabled={isActionPending}
-            onClick={handleRemoveAssignment}
-            size="icon-sm"
-            type="button"
-            variant="ghost"
-          >
-            <Trash2 className="h-4 w-4" />
-          </Button>
-        ) : null}
-      </div>
-
-      <AssignmentActionError message={error} />
-    </div>
   );
 }
 
@@ -395,7 +202,7 @@ export function ScheduleAssignmentForm({
   );
   const [selectedUserId, setSelectedUserId] = useState('');
   const [selectedRole, setSelectedRole] = useState<
-    ScheduleAssignmentRoleValue | ''
+    ScheduleAssignmentRole | ''
   >('');
   const [error, setError] = useState<string>();
   const staffSelectId = useId();
@@ -462,6 +269,8 @@ export function ScheduleAssignmentForm({
         }
 
         handleAssignmentActionResult(result, router.refresh, setError);
+      } catch {
+        handleUnconfirmedAssignmentAttempt(router.refresh, setError);
       } finally {
         pendingActionRef.current = false;
         setIsActionInFlight(false);
@@ -548,7 +357,7 @@ export function ScheduleAssignmentForm({
           <Select
             disabled={isActionPending}
             onValueChange={(role) =>
-              setSelectedRole(role as ScheduleAssignmentRoleValue | '')
+              setSelectedRole(role as ScheduleAssignmentRole | '')
             }
             value={selectedRole}
           >
@@ -605,82 +414,4 @@ export function ScheduleAssignmentForm({
       <AssignmentActionError message={error} />
     </form>
   );
-}
-
-/**
- * Removes staff who are already assigned to the selected schedule item.
- *
- * @param assignableStaff - Staff users available for assignment.
- * @param assignments - Current schedule item assignments.
- * @returns Staff users not already assigned to this schedule item.
- */
-function getAvailableAssignableStaff(
-  assignableStaff: AssignableStaff[],
-  assignments: ScheduleAssignmentDetail[],
-) {
-  const assignedUserIds = new Set(
-    assignments.map((assignment) => assignment.userId),
-  );
-
-  return assignableStaff.filter((staff) => !assignedUserIds.has(staff.id));
-}
-
-/**
- * Formats a staff picker option with account role context.
- *
- * @param staff - Assignable staff user.
- * @returns A compact staff picker label.
- */
-function formatStaffOption(staff: AssignableStaff) {
-  return `${staff.name} (${formatEnumLabel(staff.role)})`;
-}
-
-/**
- * Applies a schedule assignment action result to the client UI.
- *
- * @param result - Result returned by a schedule assignment server action.
- * @param refresh - Callback that refreshes the current route.
- * @param setError - Callback that stores inline error text.
- */
-function handleAssignmentActionResult(
-  result: ScheduleAssignmentActionResult,
-  refresh: () => void,
-  setError: (message?: string) => void,
-) {
-  if (result.success) {
-    refresh();
-    return;
-  }
-
-  setError(getAssignmentActionErrorMessage(result));
-}
-
-/**
- * Formats server action errors for inline assignment form display.
- *
- * @param result - Failed assignment action result.
- * @returns A single staff-facing error message.
- */
-function getAssignmentActionErrorMessage(
-  result: Extract<ScheduleAssignmentActionResult, { success: false }>,
-) {
-  const fieldError = result.fieldErrors
-    ? Object.values(result.fieldErrors).flat()[0]
-    : undefined;
-
-  return result.formError ?? fieldError ?? 'Unable to update assignments.';
-}
-
-/**
- * Renders an accessible inline action error.
- *
- * @param props - Optional error message.
- * @returns Inline error text when a message exists.
- */
-function AssignmentActionError({ message }: AssignmentActionErrorProps) {
-  return message ? (
-    <p aria-live="polite" className="text-sm text-destructive">
-      {message}
-    </p>
-  ) : null;
 }

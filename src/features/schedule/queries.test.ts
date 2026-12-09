@@ -966,6 +966,7 @@ test('maps assigned multi-day schedule items with course day labels', async () =
           id: 'assignment-current',
           userId: instructorUser.id,
           role: ScheduleAssignmentRole.LEAD_INSTRUCTOR,
+          revision: 1,
           notes: null,
           user: {
             id: instructorUser.id,
@@ -1044,6 +1045,7 @@ test('queries my assignment briefing with date buckets, upcoming cap, and total 
         id: 'assignment-current',
         userId: instructorUser.id,
         role: ScheduleAssignmentRole.LEAD_INSTRUCTOR,
+        revision: 1,
         notes: null,
         user: {
           id: instructorUser.id,
@@ -1062,6 +1064,7 @@ test('queries my assignment briefing with date buckets, upcoming cap, and total 
         id: 'assignment-current',
         userId: instructorUser.id,
         role: ScheduleAssignmentRole.ASSISTANT_INSTRUCTOR,
+        revision: 1,
         notes: null,
         user: {
           id: instructorUser.id,
@@ -1080,6 +1083,7 @@ test('queries my assignment briefing with date buckets, upcoming cap, and total 
         id: 'assignment-current',
         userId: instructorUser.id,
         role: ScheduleAssignmentRole.DIVEMASTER,
+        revision: 3,
         notes: null,
         user: {
           id: instructorUser.id,
@@ -1243,6 +1247,7 @@ test('maps schedule rows into schedule page items', async () => {
           id: 'assignment-1',
           userId: 'instructor-1',
           role: ScheduleAssignmentRole.LEAD_INSTRUCTOR,
+          revision: 1,
           notes: null,
           user: {
             id: 'instructor-1',
@@ -1317,6 +1322,7 @@ test('maps schedule rows into schedule page items', async () => {
           id: 'assignment-1',
           userId: 'instructor-1',
           role: ScheduleAssignmentRole.LEAD_INSTRUCTOR,
+          revision: 1,
           notes: null,
           user: {
             id: 'instructor-1',
@@ -1453,6 +1459,7 @@ test('maps timed schedule rows into calendar events', () => {
             id: 'assignment-1',
             userId: 'divemaster-1',
             role: ScheduleAssignmentRole.DIVEMASTER,
+            revision: 3,
             notes: 'Leads certified divers.',
             user: {
               id: 'divemaster-1',
@@ -1555,6 +1562,7 @@ test('maps timed schedule rows into calendar events', () => {
           id: 'assignment-1',
           userId: 'divemaster-1',
           role: ScheduleAssignmentRole.DIVEMASTER,
+          revision: 3,
           notes: 'Leads certified divers.',
           user: {
             id: 'divemaster-1',
@@ -1753,6 +1761,7 @@ test('maps multiple assigned staff into a compact calendar event title prefix', 
           id: 'assignment-1',
           userId: 'instructor-1',
           role: ScheduleAssignmentRole.LEAD_INSTRUCTOR,
+          revision: 1,
           notes: null,
           user: {
             id: 'instructor-1',
@@ -1765,6 +1774,7 @@ test('maps multiple assigned staff into a compact calendar event title prefix', 
           id: 'assignment-2',
           userId: 'divemaster-1',
           role: ScheduleAssignmentRole.DIVEMASTER,
+          revision: 3,
           notes: null,
           user: {
             id: 'divemaster-1',
@@ -1832,6 +1842,7 @@ test('falls back safely for blank staff names and unknown party size', () => {
           id: 'assignment-1',
           userId: 'instructor-1',
           role: ScheduleAssignmentRole.LEAD_INSTRUCTOR,
+          revision: 1,
           notes: null,
           user: {
             id: 'instructor-1',

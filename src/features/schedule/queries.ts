@@ -85,6 +85,7 @@ const schedulePageItemArgs = {
         id: true,
         userId: true,
         role: true,
+        revision: true,
         notes: true,
         user: {
           select: {
@@ -1004,6 +1005,7 @@ function mapScheduleAssignments(
     id: assignment.id,
     userId: assignment.userId,
     role: assignment.role,
+    revision: assignment.revision,
     notes: assignment.notes,
     user: {
       id: assignment.user.id,

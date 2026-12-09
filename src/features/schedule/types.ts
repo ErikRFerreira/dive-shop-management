@@ -47,6 +47,7 @@ export type ScheduleAssignmentDetail = {
   id: string;
   userId: string;
   role: ScheduleAssignmentRole;
+  revision: number;
   notes: string | null;
   user: AssignableStaff;
 };

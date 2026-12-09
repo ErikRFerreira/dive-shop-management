@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
   findScheduleItems: vi.fn(),
   findScheduleItemUnique: vi.fn(),
   findUserUnique: vi.fn(),
+  getScheduleAssignmentRoster: vi.fn(),
   requireCurrentUser: vi.fn(),
   revalidatePath: vi.fn(),
   transaction: vi.fn(),
@@ -42,9 +43,9 @@ vi.mock('@/lib/db', () => ({
     scheduleAssignment: {
       create: mocks.createAssignment,
       createMany: mocks.createManyAssignments,
-      delete: mocks.deleteAssignment,
+      deleteMany: mocks.deleteAssignment,
       findUnique: mocks.findAssignmentUnique,
-      update: mocks.updateAssignment,
+      updateMany: mocks.updateAssignment,
     },
     user: {
       findUnique: mocks.findUserUnique,
@@ -57,6 +58,10 @@ vi.mock('@/lib/current-user', () => ({
 }));
 
 vi.mock('next/cache', () => ({ revalidatePath: mocks.revalidatePath }));
+
+vi.mock('./assignment-queries', () => ({
+  getScheduleAssignmentRoster: mocks.getScheduleAssignmentRoster,
+}));
 
 import {
   addScheduledCourseDay,
@@ -199,18 +204,22 @@ function scheduleDaySibling(
   };
 }
 
-/**
- * Builds the assignment guard shape selected by update and remove actions.
- *
- * @param status - Related booking workflow status.
- * @returns An assignment with related schedule item and booking status.
- */
-function assignmentGuard(status = BookingStatus.SCHEDULED) {
-  return {
-    id: 'assignment-1',
-    scheduleItem: scheduleItemGuard(status),
-  };
-}
+const revisionTarget = {
+  scheduleItemId: 'schedule-1',
+  assignmentId: 'assignment-1',
+  expectedRevision: 4,
+};
+
+const assignmentWriteWhere = {
+  id: revisionTarget.assignmentId,
+  scheduleItemId: revisionTarget.scheduleItemId,
+  revision: revisionTarget.expectedRevision,
+  scheduleItem: { bookingRequest: { status: BookingStatus.SCHEDULED } },
+};
+
+const currentRoster = [
+  { name: 'Ana', role: ScheduleAssignmentRole.LEAD_INSTRUCTOR },
+];
 
 /**
  * Builds the selected user shape checked before creating an assignment.
@@ -238,6 +247,7 @@ beforeEach(() => {
   mocks.findScheduleItems.mockReset();
   mocks.findScheduleItemUnique.mockReset();
   mocks.findUserUnique.mockReset();
+  mocks.getScheduleAssignmentRoster.mockReset();
   mocks.requireCurrentUser.mockReset();
   mocks.revalidatePath.mockReset();
   mocks.transaction.mockReset();
@@ -246,6 +256,10 @@ beforeEach(() => {
   mocks.updateScheduleItem.mockReset();
 
   mocks.requireCurrentUser.mockResolvedValue(adminUser);
+  mocks.getScheduleAssignmentRoster.mockResolvedValue({
+    bookingId: 'booking-1',
+    staff: currentRoster,
+  });
   mocks.findScheduleItemUnique.mockResolvedValue(scheduleItemGuard());
   mocks.findScheduleItems.mockResolvedValue([
     scheduleDaySibling('schedule-1', 1),
@@ -258,10 +272,10 @@ beforeEach(() => {
   mocks.countScheduleItems.mockResolvedValue(3);
   mocks.createManyAssignments.mockResolvedValue({ count: 3 });
   mocks.createScheduleItem.mockResolvedValue({ id: 'schedule-4' });
-  mocks.updateAssignment.mockResolvedValue({ id: 'assignment-1' });
+  mocks.updateAssignment.mockResolvedValue({ count: 1 });
   mocks.updateManyScheduleItems.mockResolvedValue({ count: 3 });
   mocks.updateScheduleItem.mockResolvedValue({ id: 'schedule-1' });
-  mocks.deleteAssignment.mockResolvedValue({ id: 'assignment-1' });
+  mocks.deleteAssignment.mockResolvedValue({ count: 1 });
   mocks.deleteScheduleItem.mockResolvedValue({ id: 'schedule-2' });
   mocks.transaction.mockImplementation((callback) =>
     callback({
@@ -286,7 +300,7 @@ test.each([adminUser, managerUser])(
         'instructor-1',
         ScheduleAssignmentRole.LEAD_INSTRUCTOR,
       ),
-    ).resolves.toEqual({ success: true });
+    ).resolves.toEqual({ success: true, roster: currentRoster });
 
     expect(mocks.createAssignment).toHaveBeenCalledWith({
       data: {
@@ -344,6 +358,7 @@ test('rejects add assignment when the schedule item is missing', async () => {
   ).resolves.toEqual({
     success: false,
     formError: 'Scheduled activity not found. Refresh and try again.',
+    roster: null,
   });
 
   expect(mocks.createAssignment).not.toHaveBeenCalled();
@@ -361,6 +376,7 @@ test('rejects add assignment when the selected user is missing', async () => {
   ).resolves.toEqual({
     success: false,
     formError: 'Selected staff member not found. Refresh and try again.',
+    roster: currentRoster,
   });
 
   expect(mocks.createAssignment).not.toHaveBeenCalled();
@@ -382,6 +398,7 @@ test.each([
     success: false,
     formError:
       'Only active instructors and divemasters can be assigned to scheduled activities.',
+    roster: currentRoster,
   });
 
   expect(mocks.createAssignment).not.toHaveBeenCalled();
@@ -414,6 +431,7 @@ test('rejects duplicate staff assignment before create', async () => {
     success: false,
     formError:
       'This staff member is already assigned to this scheduled activity.',
+    roster: currentRoster,
   });
 
   expect(mocks.createAssignment).not.toHaveBeenCalled();
@@ -433,6 +451,7 @@ test('rejects add assignment when related booking is not scheduled', async () =>
   ).resolves.toEqual({
     success: false,
     formError: 'Only scheduled bookings can have staff assignments changed.',
+    roster: null,
   });
 
   expect(mocks.createAssignment).not.toHaveBeenCalled();
@@ -456,7 +475,7 @@ test.each([adminUser, managerUser])(
         'instructor-1',
         ScheduleAssignmentRole.LEAD_INSTRUCTOR,
       ),
-    ).resolves.toEqual({ success: true });
+    ).resolves.toEqual({ success: true, roster: currentRoster });
 
     expect(mocks.findScheduleItems).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -525,6 +544,7 @@ test('rejects all-days assignment when the schedule item is missing', async () =
   ).resolves.toEqual({
     success: false,
     formError: 'Scheduled activity not found. Refresh and try again.',
+    roster: null,
   });
 
   expect(mocks.createManyAssignments).not.toHaveBeenCalled();
@@ -546,6 +566,7 @@ test('rejects all-days assignment when related booking is not scheduled', async 
   ).resolves.toEqual({
     success: false,
     formError: 'Only scheduled bookings can have staff assignments changed.',
+    roster: null,
   });
 
   expect(mocks.createManyAssignments).not.toHaveBeenCalled();
@@ -575,6 +596,7 @@ test.each([
     success: false,
     formError:
       'This scheduled activity is not linked to a course/activity group.',
+    roster: currentRoster,
   });
 
   expect(mocks.createManyAssignments).not.toHaveBeenCalled();
@@ -593,6 +615,7 @@ test('rejects all-days assignment when the selected user is missing', async () =
   ).resolves.toEqual({
     success: false,
     formError: 'Selected staff member not found. Refresh and try again.',
+    roster: currentRoster,
   });
 
   expect(mocks.createManyAssignments).not.toHaveBeenCalled();
@@ -615,6 +638,7 @@ test.each([
     success: false,
     formError:
       'Only active instructors and divemasters can be assigned to scheduled activities.',
+    roster: currentRoster,
   });
 
   expect(mocks.createManyAssignments).not.toHaveBeenCalled();
@@ -648,6 +672,7 @@ test('rejects all-days assignment for a single-day activity group', async () => 
     success: false,
     formError:
       'Assign to all course days is only available for multi-day courses.',
+    roster: currentRoster,
   });
 
   expect(mocks.createManyAssignments).not.toHaveBeenCalled();
@@ -667,7 +692,7 @@ test('skips existing all-days assignments without overwriting roles', async () =
       'instructor-1',
       ScheduleAssignmentRole.ASSISTANT_INSTRUCTOR,
     ),
-  ).resolves.toEqual({ success: true });
+  ).resolves.toEqual({ success: true, roster: currentRoster });
 
   expect(mocks.createManyAssignments).toHaveBeenCalledWith({
     data: [
@@ -695,28 +720,60 @@ test('does not create all-days assignments when every course day already has the
       'instructor-1',
       ScheduleAssignmentRole.LEAD_INSTRUCTOR,
     ),
-  ).resolves.toEqual({ success: true });
+  ).resolves.toEqual({ success: true, roster: currentRoster });
 
   expect(mocks.createManyAssignments).not.toHaveBeenCalled();
   expect(mocks.revalidatePath).toHaveBeenCalledWith('/schedule');
+});
+
+test('adds Carla and returns Ben and Carla from the saved roster', async () => {
+  const latestRoster = [
+    { name: 'Ben', role: ScheduleAssignmentRole.LEAD_INSTRUCTOR },
+    { name: 'Carla', role: ScheduleAssignmentRole.ASSISTANT_INSTRUCTOR },
+  ];
+  mocks.getScheduleAssignmentRoster.mockResolvedValue({
+    bookingId: 'booking-1',
+    staff: latestRoster,
+  });
+
+  await expect(
+    addScheduleAssignment('schedule-1', 'carla', ScheduleAssignmentRole.ASSISTANT_INSTRUCTOR),
+  ).resolves.toEqual({ success: true, roster: latestRoster });
+
+  expect(mocks.createAssignment).toHaveBeenCalledWith({
+    data: {
+      scheduleItemId: 'schedule-1',
+      userId: 'carla',
+      role: ScheduleAssignmentRole.ASSISTANT_INSTRUCTOR,
+    },
+  });
+  expect(mocks.updateAssignment).not.toHaveBeenCalled();
+  expect(mocks.deleteAssignment).not.toHaveBeenCalled();
 });
 
 test.each([adminUser, managerUser])(
   'allows %s to update a schedule assignment role',
   async (currentUser) => {
     mocks.requireCurrentUser.mockResolvedValue(currentUser);
-    mocks.findAssignmentUnique.mockResolvedValue(assignmentGuard());
+    const latestRoster = [{ name: 'Ana', role: ScheduleAssignmentRole.ASSISTANT_INSTRUCTOR }];
+    mocks.getScheduleAssignmentRoster.mockResolvedValue({
+      bookingId: 'booking-1',
+      staff: latestRoster,
+    });
 
     await expect(
-      updateScheduleAssignmentRole(
-        'assignment-1',
-        ScheduleAssignmentRole.ASSISTANT_INSTRUCTOR,
-      ),
-    ).resolves.toEqual({ success: true });
+      updateScheduleAssignmentRole({
+        ...revisionTarget,
+        role: ScheduleAssignmentRole.ASSISTANT_INSTRUCTOR,
+      }),
+    ).resolves.toEqual({ success: true, roster: latestRoster });
 
     expect(mocks.updateAssignment).toHaveBeenCalledWith({
-      where: { id: 'assignment-1' },
-      data: { role: ScheduleAssignmentRole.ASSISTANT_INSTRUCTOR },
+      where: assignmentWriteWhere,
+      data: {
+        role: ScheduleAssignmentRole.ASSISTANT_INSTRUCTOR,
+        revision: { increment: 1 },
+      },
     });
     expect(mocks.revalidatePath).toHaveBeenCalledWith('/schedule');
     expect(mocks.revalidatePath).toHaveBeenCalledWith('/bookings/booking-1');
@@ -726,55 +783,77 @@ test.each([adminUser, managerUser])(
 test.each([customerServiceUser, instructorUser])(
   'does not allow %s to update a schedule assignment role',
   async (currentUser) => {
-  mocks.requireCurrentUser.mockResolvedValue(currentUser);
+    mocks.requireCurrentUser.mockResolvedValue(currentUser);
 
-  await expect(
-    updateScheduleAssignmentRole(
-      'assignment-1',
-      ScheduleAssignmentRole.ASSISTANT_INSTRUCTOR,
-    ),
-  ).resolves.toEqual({
-    success: false,
-    formError: 'You do not have permission to manage schedule assignments.',
-  });
+    await expect(
+      updateScheduleAssignmentRole({
+        ...revisionTarget,
+        role: ScheduleAssignmentRole.ASSISTANT_INSTRUCTOR,
+      }),
+    ).resolves.toEqual({
+      success: false,
+      formError: 'You do not have permission to manage schedule assignments.',
+    });
 
-  expect(mocks.updateAssignment).not.toHaveBeenCalled();
-});
-
-test('rejects update when assignment is missing', async () => {
-  mocks.findAssignmentUnique.mockResolvedValue(null);
-
-  await expect(
-    updateScheduleAssignmentRole(
-      'missing-assignment',
-      ScheduleAssignmentRole.ASSISTANT_INSTRUCTOR,
-    ),
-  ).resolves.toEqual({
-    success: false,
-    formError: 'Schedule assignment not found.',
-  });
-
-  expect(mocks.updateAssignment).not.toHaveBeenCalled();
-});
-
-test('rejects update when related booking is not scheduled', async () => {
-  mocks.findAssignmentUnique.mockResolvedValue(
-    assignmentGuard(BookingStatus.CANCELLED),
-  );
-
-  await expect(
-    updateScheduleAssignmentRole(
-      'assignment-1',
-      ScheduleAssignmentRole.ASSISTANT_INSTRUCTOR,
-    ),
-  ).resolves.toEqual({
-    success: false,
-    formError: 'Only scheduled bookings can have staff assignments changed.',
-  });
-
-  expect(mocks.updateAssignment).not.toHaveBeenCalled();
+    expect(mocks.updateAssignment).not.toHaveBeenCalled();
+    expect(mocks.getScheduleAssignmentRoster).not.toHaveBeenCalled();
   },
 );
+
+test('rejects a stale role update and reports the winning role', async () => {
+  const latestRoster = [{ name: 'Ana', role: ScheduleAssignmentRole.GUIDE }];
+  mocks.updateAssignment.mockResolvedValue({ count: 0 });
+  mocks.getScheduleAssignmentRoster.mockResolvedValue({
+    bookingId: 'booking-1',
+    staff: latestRoster,
+  });
+
+  await expect(
+    updateScheduleAssignmentRole({
+      ...revisionTarget,
+      role: ScheduleAssignmentRole.ASSISTANT_INSTRUCTOR,
+    }),
+  ).resolves.toMatchObject({
+    success: false,
+    conflict: true,
+    roster: latestRoster,
+  });
+
+  expect(mocks.updateAssignment).toHaveBeenCalledTimes(1);
+  expect(mocks.revalidatePath).not.toHaveBeenCalled();
+});
+
+test('reports an unavailable activity when the booking has left the schedule', async () => {
+  mocks.updateAssignment.mockResolvedValue({ count: 0 });
+  mocks.getScheduleAssignmentRoster.mockResolvedValue(null);
+
+  await expect(
+    updateScheduleAssignmentRole({
+      ...revisionTarget,
+      role: ScheduleAssignmentRole.ASSISTANT_INSTRUCTOR,
+    }),
+  ).resolves.toEqual({
+    success: false,
+    formError: 'This activity is no longer on the schedule.',
+    roster: null,
+  });
+
+  expect(mocks.revalidatePath).not.toHaveBeenCalled();
+});
+
+test('rejects a role change with an invalid revision', async () => {
+  await expect(
+    updateScheduleAssignmentRole({
+      ...revisionTarget,
+      expectedRevision: 0,
+      role: ScheduleAssignmentRole.GUIDE,
+    }),
+  ).resolves.toMatchObject({
+    success: false,
+    fieldErrors: { expectedRevision: expect.any(Array) },
+  });
+  expect(mocks.updateAssignment).not.toHaveBeenCalled();
+});
 
 test.each([adminUser, managerUser])(
   'allows %s to update a scheduled item time slot',
@@ -998,14 +1077,18 @@ test.each([adminUser, managerUser])(
   'allows %s to remove a schedule assignment',
   async (currentUser) => {
     mocks.requireCurrentUser.mockResolvedValue(currentUser);
-    mocks.findAssignmentUnique.mockResolvedValue(assignmentGuard());
+    mocks.getScheduleAssignmentRoster.mockResolvedValue({
+      bookingId: 'booking-1',
+      staff: [],
+    });
 
-    await expect(removeScheduleAssignment('assignment-1')).resolves.toEqual({
+    await expect(removeScheduleAssignment(revisionTarget)).resolves.toEqual({
       success: true,
+      roster: [],
     });
 
     expect(mocks.deleteAssignment).toHaveBeenCalledWith({
-      where: { id: 'assignment-1' },
+      where: assignmentWriteWhere,
     });
     expect(mocks.revalidatePath).toHaveBeenCalledWith('/schedule');
     expect(mocks.revalidatePath).toHaveBeenCalledWith('/bookings/booking-1');
@@ -1015,39 +1098,51 @@ test.each([adminUser, managerUser])(
 test.each([customerServiceUser, instructorUser])(
   'does not allow %s to remove a schedule assignment',
   async (currentUser) => {
-  mocks.requireCurrentUser.mockResolvedValue(currentUser);
+    mocks.requireCurrentUser.mockResolvedValue(currentUser);
 
-  await expect(removeScheduleAssignment('assignment-1')).resolves.toEqual({
-    success: false,
-    formError: 'You do not have permission to manage schedule assignments.',
-  });
+    await expect(removeScheduleAssignment(revisionTarget)).resolves.toEqual({
+      success: false,
+      formError: 'You do not have permission to manage schedule assignments.',
+    });
 
-  expect(mocks.deleteAssignment).not.toHaveBeenCalled();
+    expect(mocks.deleteAssignment).not.toHaveBeenCalled();
+    expect(mocks.getScheduleAssignmentRoster).not.toHaveBeenCalled();
   },
 );
 
-test('rejects remove when assignment is missing', async () => {
-  mocks.findAssignmentUnique.mockResolvedValue(null);
-
-  await expect(removeScheduleAssignment('missing-assignment')).resolves.toEqual({
-    success: false,
-    formError: 'Schedule assignment not found.',
+test('rejects a stale removal and shows the staff still assigned', async () => {
+  const latestRoster = [{ name: 'Ana', role: ScheduleAssignmentRole.GUIDE }];
+  mocks.deleteAssignment.mockResolvedValue({ count: 0 });
+  mocks.getScheduleAssignmentRoster.mockResolvedValue({
+    bookingId: 'booking-1',
+    staff: latestRoster,
   });
 
-  expect(mocks.deleteAssignment).not.toHaveBeenCalled();
+  await expect(removeScheduleAssignment(revisionTarget)).resolves.toMatchObject({
+    success: false,
+    conflict: true,
+    roster: latestRoster,
+  });
+
+  expect(mocks.deleteAssignment).toHaveBeenCalledTimes(1);
+  expect(mocks.revalidatePath).not.toHaveBeenCalled();
 });
 
-test('rejects remove when related booking is not scheduled', async () => {
-  mocks.findAssignmentUnique.mockResolvedValue(
-    assignmentGuard(BookingStatus.CANCELLED),
-  );
-
-  await expect(removeScheduleAssignment('assignment-1')).resolves.toEqual({
-    success: false,
-    formError: 'Only scheduled bookings can have staff assignments changed.',
+test('shows Ben when a manager tries to remove the already replaced Ana', async () => {
+  const latestRoster = [{ name: 'Ben', role: ScheduleAssignmentRole.LEAD_INSTRUCTOR }];
+  mocks.deleteAssignment.mockResolvedValue({ count: 0 });
+  mocks.getScheduleAssignmentRoster.mockResolvedValue({
+    bookingId: 'booking-1',
+    staff: latestRoster,
   });
 
-  expect(mocks.deleteAssignment).not.toHaveBeenCalled();
+  await expect(removeScheduleAssignment(revisionTarget)).resolves.toMatchObject({
+    success: false,
+    conflict: true,
+    roster: latestRoster,
+  });
+
+  expect(mocks.getScheduleAssignmentRoster).toHaveBeenCalledWith('schedule-1');
 });
 
 test.each([adminUser, managerUser])(

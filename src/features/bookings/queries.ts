@@ -137,6 +137,7 @@ const bookingRequestDetailArgs = {
             id: true,
             userId: true,
             role: true,
+            revision: true,
             notes: true,
             user: {
               select: {

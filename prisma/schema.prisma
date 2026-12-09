@@ -260,6 +260,7 @@ model ScheduleAssignment {
   scheduleItemId String
   userId         String
   role           ScheduleAssignmentRole
+  revision       Int                    @default(1)
   notes          String?                @db.Text
   scheduleItem   ScheduleItem           @relation(fields: [scheduleItemId], references: [id], onDelete: Cascade)
   user           User                   @relation(fields: [userId], references: [id])
