@@ -10,6 +10,7 @@ import {
 import { BookingListPendingSkeleton } from '@/components/bookings/list/booking-list-loading';
 import { BookingSortSelect } from '@/components/bookings/list/booking-sort-select';
 import type {
+  BookingFilterCounts,
   BookingQueueFilter,
   BookingSort,
   BookingStatusFilter as BookingStatusFilterValue,
@@ -17,6 +18,7 @@ import type {
 
 type BookingsListShellProps = {
   children: ReactNode;
+  filterCounts: BookingFilterCounts;
   pageSize: number;
   selectedQueue?: BookingQueueFilter;
   selectedSort: BookingSort;
@@ -26,11 +28,12 @@ type BookingsListShellProps = {
 /**
  * Hosts client-side filter navigation state around server-rendered booking results.
  *
- * @param props - Current URL-backed filter state and server-rendered results content.
+ * @param props - Current filter state, role-scoped counts, and server-rendered results content.
  * @returns Filter controls plus either the current results or a pending skeleton.
  */
 export function BookingsListShell({
   children,
+  filterCounts,
   pageSize,
   selectedQueue,
   selectedSort,
@@ -71,6 +74,7 @@ export function BookingsListShell({
       <div className="flex flex-col gap-3 xl:flex-row xl:items-end xl:justify-between">
         <BookingStatusFilter
           disabled={isPending}
+          filterCounts={filterCounts}
           onFilterSelect={handleFilterSelect}
           pageSize={pageSize}
           pendingFilterKey={isPending ? pendingFilterKey : undefined}

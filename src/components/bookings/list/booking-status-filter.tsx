@@ -3,6 +3,7 @@
 import { Button } from '@/components/ui/button';
 import { BookingStatus } from '@/generated/prisma/enums';
 import type {
+  BookingFilterCounts,
   BookingQueueFilter,
   BookingSort,
   BookingStatusFilter as BookingStatusFilterValue,
@@ -15,7 +16,7 @@ export type BookingStatusFilterKey =
   | 'draft'
   | 'pending-approval'
   | 'needs-more-info'
-  | 'approved'
+  | 'scheduled'
   | 'cancelled'
   | 'unassigned';
 
@@ -45,9 +46,9 @@ const filters: {
     status: BookingStatus.NEEDS_MORE_INFO,
   },
   {
-    key: 'approved',
-    label: 'Approved',
-    status: BookingStatus.APPROVED,
+    key: 'scheduled',
+    label: 'Scheduled',
+    status: BookingStatus.SCHEDULED,
   },
   {
     key: 'cancelled',
@@ -63,6 +64,7 @@ const filters: {
 
 type BookingStatusFilterProps = {
   disabled?: boolean;
+  filterCounts: BookingFilterCounts;
   onFilterSelect: (href: string, filterKey: BookingStatusFilterKey) => void;
   pageSize: number;
   pendingFilterKey?: BookingStatusFilterKey;
@@ -74,11 +76,12 @@ type BookingStatusFilterProps = {
 /**
  * Renders booking work-queue filter chips for status filters and operational queues.
  *
- * @param props - The selected URL-backed filter plus pending navigation controls.
+ * @param props - Server-provided counts, the selected filter, and pending navigation controls.
  * @returns A button-based filter chip navigation that delegates URL updates to the parent shell.
  */
 export function BookingStatusFilter({
   disabled = false,
+  filterCounts,
   onFilterSelect,
   pageSize,
   pendingFilterKey,
@@ -93,6 +96,12 @@ export function BookingStatusFilter({
     >
       <div className="flex min-w-max gap-2 xl:min-w-0 xl:flex-wrap">
         {filters.map((filter) => {
+          const count =
+            filter.queue === 'unassigned'
+              ? filterCounts.unassigned
+              : filter.status
+                ? filterCounts.byStatus[filter.status]
+                : filterCounts.all;
           const matchesCurrentFilter = filter.queue
             ? filter.queue === selectedQueue
             : !selectedQueue && filter.status === selectedStatus;
@@ -129,7 +138,7 @@ export function BookingStatusFilter({
                 disabled && 'cursor-not-allowed',
               )}
             >
-              {filter.label}
+              {`${filter.label} (${count})`}
             </Button>
           );
         })}

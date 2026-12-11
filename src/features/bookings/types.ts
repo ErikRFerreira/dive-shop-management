@@ -17,11 +17,18 @@ export const bookingStatusFilters = [
   BookingStatus.DRAFT,
   BookingStatus.PENDING_APPROVAL,
   BookingStatus.NEEDS_MORE_INFO,
-  BookingStatus.APPROVED,
+  BookingStatus.SCHEDULED,
   BookingStatus.CANCELLED,
 ] as const;
 
 export type BookingStatusFilter = (typeof bookingStatusFilters)[number];
+
+/** Role-scoped booking totals for the status and operational filter chips. */
+export type BookingFilterCounts = {
+  all: number;
+  byStatus: Record<BookingStatusFilter, number>;
+  unassigned: number;
+};
 
 export const bookingQueueFilters = ['unassigned'] as const;
 

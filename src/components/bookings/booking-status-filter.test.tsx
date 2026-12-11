@@ -1,8 +1,24 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
 
+import type {
+  BookingFilterCounts,
+  BookingStatusFilter as BookingStatusFilterValue,
+} from '@/features/bookings/types';
 import { BookingStatus } from '@/generated/prisma/enums';
 import { BookingStatusFilter } from './booking-status-filter';
+
+const filterCounts = {
+  all: 31,
+  byStatus: {
+    [BookingStatus.DRAFT]: 2,
+    [BookingStatus.PENDING_APPROVAL]: 3,
+    [BookingStatus.NEEDS_MORE_INFO]: 0,
+    [BookingStatus.SCHEDULED]: 25,
+    [BookingStatus.CANCELLED]: 1,
+  },
+  unassigned: 4,
+} satisfies BookingFilterCounts;
 
 afterEach(() => {
   cleanup();
@@ -11,7 +27,7 @@ afterEach(() => {
 /**
  * Renders the status filter with default props for interaction tests.
  *
- * @param props - Optional selected and pending state overrides.
+ * @param props - Optional filter counts and navigation state overrides.
  * @returns The filter selection spy used by the rendered component.
  */
 function renderBookingStatusFilter(
@@ -21,6 +37,7 @@ function renderBookingStatusFilter(
 
   render(
     <BookingStatusFilter
+      filterCounts={filterCounts}
       onFilterSelect={onFilterSelect}
       pageSize={10}
       selectedQueue={props.selectedQueue}
@@ -33,35 +50,36 @@ function renderBookingStatusFilter(
   return onFilterSelect;
 }
 
-test.each<[string, string, BookingStatus]>([
-  ['All', '/bookings?sort=activity-date&page=1&pageSize=10', BookingStatus.DRAFT],
+/** Verifies counted chips preserve the sort and start at page one when selected. */
+test.each<[string, string, BookingStatusFilterValue]>([
+  ['All (31)', '/bookings?sort=activity-date&page=1&pageSize=10', BookingStatus.DRAFT],
   [
-    'Draft',
+    'Draft (2)',
     '/bookings?status=DRAFT&sort=activity-date&page=1&pageSize=10',
-    BookingStatus.APPROVED,
+    BookingStatus.SCHEDULED,
   ],
   [
-    'Pending Approval',
+    'Pending Approval (3)',
     '/bookings?status=PENDING_APPROVAL&sort=activity-date&page=1&pageSize=10',
     BookingStatus.DRAFT,
   ],
   [
-    'Needs More Info',
+    'Needs More Info (0)',
     '/bookings?status=NEEDS_MORE_INFO&sort=activity-date&page=1&pageSize=10',
     BookingStatus.DRAFT,
   ],
   [
-    'Approved',
-    '/bookings?status=APPROVED&sort=activity-date&page=1&pageSize=10',
+    'Scheduled (25)',
+    '/bookings?status=SCHEDULED&sort=activity-date&page=1&pageSize=10',
     BookingStatus.DRAFT,
   ],
   [
-    'Cancelled',
+    'Cancelled (1)',
     '/bookings?status=CANCELLED&sort=activity-date&page=1&pageSize=10',
     BookingStatus.DRAFT,
   ],
   [
-    'Unassigned',
+    'Unassigned (4)',
     '/bookings?queue=unassigned&sort=activity-date&page=1&pageSize=10',
     BookingStatus.DRAFT,
   ],
@@ -78,17 +96,29 @@ test.each<[string, string, BookingStatus]>([
   },
 );
 
+/** Checks that the filter bar reflects a Scheduled selection from the URL. */
+test('shows Scheduled as selected and omits the Approved filter', () => {
+  renderBookingStatusFilter({ selectedStatus: BookingStatus.SCHEDULED });
+
+  const scheduled = screen.getByRole('button', { name: 'Scheduled (25)' });
+
+  expect(scheduled.getAttribute('aria-current')).toBe('page');
+  expect(scheduled.getAttribute('aria-pressed')).toBe('true');
+  expect(screen.queryByRole('button', { name: /^Approved\b/ })).toBeNull();
+});
+
+/** Checks that the Scheduled chip is highlighted while navigation is pending. */
 test('disables filter controls and keeps the pending filter visually active', () => {
   const onFilterSelect = renderBookingStatusFilter({
     disabled: true,
-    pendingFilterKey: 'approved',
+    pendingFilterKey: 'scheduled',
     selectedStatus: BookingStatus.DRAFT,
   });
 
-  const approved = screen.getByRole('button', { name: 'Approved' });
+  const scheduled = screen.getByRole('button', { name: 'Scheduled (25)' });
 
-  expect(approved.getAttribute('aria-current')).toBe('page');
-  expect(approved.getAttribute('aria-pressed')).toBe('true');
+  expect(scheduled.getAttribute('aria-current')).toBe('page');
+  expect(scheduled.getAttribute('aria-pressed')).toBe('true');
   expect(
     screen
       .getAllByRole('button')
@@ -97,7 +127,7 @@ test('disables filter controls and keeps the pending filter visually active', ()
       ),
   ).toBe(true);
 
-  fireEvent.click(screen.getByRole('button', { name: 'Cancelled' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Cancelled (1)' }));
 
   expect(onFilterSelect).not.toHaveBeenCalled();
 });

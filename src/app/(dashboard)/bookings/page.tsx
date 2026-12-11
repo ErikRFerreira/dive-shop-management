@@ -30,7 +30,7 @@ type BookingsPageProps = {
  * Renders the internal bookings work queue with status and operational filters.
  *
  * @param props - Route props containing awaited URL search params.
- * @returns A server-rendered bookings page scoped to the current user.
+ * @returns A server-rendered bookings page with results and counts scoped to the current user.
  */
 export default async function BookingsPage({
   searchParams,
@@ -43,7 +43,7 @@ export default async function BookingsPage({
   const sort = parseBookingSortParam(params.sort);
   const page = parseBookingPageParam(params.page);
   const pageSize = parseBookingPageSizeParam(params.pageSize);
-  const { bookings, pagination } = await getBookingRequests(
+  const { bookings, filterCounts, pagination } = await getBookingRequests(
     currentUser,
     status,
     queue,
@@ -70,6 +70,7 @@ export default async function BookingsPage({
       </div>
 
       <BookingsListShell
+        filterCounts={filterCounts}
         pageSize={pageSize}
         selectedQueue={queue}
         selectedSort={sort}
