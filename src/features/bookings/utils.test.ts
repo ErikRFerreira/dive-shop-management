@@ -22,8 +22,11 @@ test('accepts only supported single booking status filters', () => {
   expect(parseBookingStatusFilter(BookingStatus.PENDING_APPROVAL)).toBe(
     BookingStatus.PENDING_APPROVAL,
   );
-  expect(parseBookingStatusFilter(BookingStatus.SCHEDULED)).toBeUndefined();
-  expect(parseBookingStatusFilter(['DRAFT', 'APPROVED'])).toBeUndefined();
+  expect(parseBookingStatusFilter(BookingStatus.SCHEDULED)).toBe(
+    BookingStatus.SCHEDULED,
+  );
+  expect(parseBookingStatusFilter(BookingStatus.APPROVED)).toBeUndefined();
+  expect(parseBookingStatusFilter(['DRAFT', 'SCHEDULED'])).toBeUndefined();
   expect(parseBookingStatusFilter('unknown')).toBeUndefined();
 });
 

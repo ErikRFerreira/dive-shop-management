@@ -12,8 +12,10 @@ import { db } from '@/lib/db';
 import type { CurrentUser } from '@/lib/current-user';
 import { getShopTodayDate, startOfUtcDateOnly } from '@/lib/operational-date';
 import {
-  bookingDefaultSort,
   bookingDefaultPageSize,
+  bookingDefaultSort,
+  bookingStatusFilters,
+  type BookingFilterCounts,
   type BookingQueueFilter,
   type BookingSort,
   type BookingStatusFilter,
@@ -218,6 +220,7 @@ export type BookingListPaginationInput = {
 /** Paginated booking rows and metadata for the internal booking list. */
 export type PaginatedBookingList = {
   bookings: BookingListItem[];
+  filterCounts: BookingFilterCounts;
   pagination: BookingListPagination;
 };
 
@@ -372,6 +375,41 @@ async function getBookingRequestsBySortedIds(
 }
 
 /**
+ * Counts the visible bookings for every filter before applying the active selection.
+ *
+ * @param currentUser - The authorized user whose role scopes both counts.
+ * @returns Totals for all bookings, each filterable status, and the unassigned queue.
+ */
+async function getBookingFilterCounts(
+  currentUser: CurrentUser,
+): Promise<BookingFilterCounts> {
+  const [statusGroups, unassigned] = await Promise.all([
+    db.bookingRequest.groupBy({
+      by: ['status'],
+      where: buildBookingRequestWhere(currentUser),
+      _count: { _all: true },
+    }),
+    db.bookingRequest.count({
+      where: buildBookingRequestWhere(currentUser, undefined, 'unassigned'),
+    }),
+  ]);
+  const countsByStatus = new Map(
+    statusGroups.map(({ status, _count }) => [status, _count._all]),
+  );
+
+  return {
+    all: statusGroups.reduce((total, { _count }) => total + _count._all, 0),
+    byStatus: Object.fromEntries(
+      bookingStatusFilters.map((status) => [
+        status,
+        countsByStatus.get(status) ?? 0,
+      ]),
+    ) as BookingFilterCounts['byStatus'],
+    unassigned,
+  };
+}
+
+/**
  * Returns a paginated page of visible bookings for the current user.
  *
  * Customer Service users only receive bookings they created; Admin and Manager
@@ -382,7 +420,7 @@ async function getBookingRequestsBySortedIds(
  * @param queue - Optional operational queue filter validated from the request URL.
  * @param paginationInput - Requested page and fixed page size parsed from the URL.
  * @param sort - Validated URL-backed sort to apply to the booking list.
- * @returns Booking-list rows for the resolved page plus total-count metadata.
+ * @returns Booking-list rows for the resolved page, pagination, and filter counts.
  */
 export async function getBookingRequests(
   currentUser: CurrentUser,
@@ -396,20 +434,24 @@ export async function getBookingRequests(
 ): Promise<PaginatedBookingList> {
   assertAuthorizedCapability(canAccessBookings(currentUser));
   const where = buildBookingRequestWhere(currentUser, status, queue);
-  const totalCount = await db.bookingRequest.count({ where });
+  const filterCounts = await getBookingFilterCounts(currentUser);
+  const totalCount =
+    queue === 'unassigned'
+      ? filterCounts.unassigned
+      : status
+        ? filterCounts.byStatus[status]
+        : filterCounts.all;
   const totalPages = Math.ceil(totalCount / paginationInput.pageSize);
   const page = totalPages > 0 ? Math.min(paginationInput.page, totalPages) : 1;
+  const pagination = {
+    totalCount,
+    page,
+    pageSize: paginationInput.pageSize,
+    totalPages,
+  };
 
   if (totalCount === 0) {
-    return {
-      bookings: [],
-      pagination: {
-        totalCount,
-        page,
-        pageSize: paginationInput.pageSize,
-        totalPages,
-      },
-    };
+    return { bookings: [], filterCounts, pagination };
   }
 
   const skip = (page - 1) * paginationInput.pageSize;
@@ -426,12 +468,8 @@ export async function getBookingRequests(
 
   return {
     bookings: bookingRequests.map(mapBookingRequestToListItem),
-    pagination: {
-      totalCount,
-      page,
-      pageSize: paginationInput.pageSize,
-      totalPages,
-    },
+    filterCounts,
+    pagination,
   };
 }
 
