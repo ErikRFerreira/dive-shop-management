@@ -268,6 +268,27 @@ test('renders each compact booking row as a labeled responsive card', () => {
   ).toHaveLength(1);
 });
 
+test('flags only partially staffed bookings and counts slots independently of staff names', () => {
+  const staffed = booking().scheduleItem!;
+  const second = { ...staffed, id: 'schedule-2' };
+  const empty = { ...staffed, id: 'schedule-3', assignments: [] };
+
+  renderBookingList([
+    booking({ scheduleItems: [staffed, second, empty] }),
+    booking({ id: 'fully-staffed', scheduleItems: [staffed, second] }),
+    booking({
+      id: 'no-staff',
+      scheduleItem: empty,
+      scheduleItems: [empty, { ...empty, id: 'schedule-4' }],
+    }),
+  ]);
+
+  const staffCell = screen.getByText('1 of 3 slots unassigned').closest('td');
+  expect(within(staffCell!).getByText('Inez Instructor')).not.toBeNull();
+  expect(screen.getAllByText(/slots unassigned/)).toHaveLength(1);
+  expect(screen.getByText('Unassigned')).not.toBeNull();
+});
+
 test('renders staff state for unassigned and unscheduled bookings', () => {
   renderBookingList([
     booking({

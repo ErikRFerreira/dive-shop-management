@@ -1,3 +1,4 @@
+import { AssignmentBadge } from '@/components/common/assignment-badge';
 import type { BookingListItem } from '@/features/bookings/queries';
 import { getActiveBookingParticipants } from '@/features/bookings/participants';
 import { BookingStatus } from '@/generated/prisma/enums';
@@ -149,14 +150,25 @@ export function renderActivitySchedule(booking: BookingListItem) {
 }
 
 /**
- * Renders assigned staff as one visible line per person.
+ * Highlights gaps in partial coverage by counting slots with no assignments.
  *
- * @param booking - Booking list item with optional schedule assignments.
- * @returns A stacked staff assignment display.
+ * @param booking - Booking with staff assignments for each scheduled slot.
+ * @returns Distinct staff names and a gap count, or the existing empty state.
  */
 export function renderStaffAssignments(booking: BookingListItem) {
+  const slots = booking.scheduleItems ?? [];
+  const unassignedCount = slots.filter((slot) => slot.assignments.length === 0).length;
+
   return (
     <div className="space-y-1">
+      {unassignedCount > 0 && unassignedCount < slots.length ? (
+        <AssignmentBadge
+          label={`${unassignedCount} of ${slots.length} slots unassigned`}
+          colorScheme="unassigned"
+          variant="outline"
+          className="h-auto max-w-full whitespace-normal"
+        />
+      ) : null}
       {getStaffAssignmentLines(booking).map((staff) => (
         <div key={staff.key}>{staff.label}</div>
       ))}
