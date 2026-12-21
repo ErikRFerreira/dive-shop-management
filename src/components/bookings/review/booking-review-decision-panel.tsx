@@ -17,6 +17,7 @@ type BookingReviewDecisionMode = 'approve' | 'needs-more-info' | 'cancel';
 
 type BookingReviewDecisionPanelProps = {
   bookingId: string;
+  revision: number;
   canApprovePendingBooking: boolean;
   canRequestMoreInfo: boolean;
   canCancel: boolean;
@@ -110,6 +111,7 @@ function getAvailableDecisionModes({
  */
 export function BookingReviewDecisionPanel({
   bookingId,
+  revision,
   canApprovePendingBooking,
   canRequestMoreInfo,
   canCancel,
@@ -179,6 +181,7 @@ export function BookingReviewDecisionPanel({
           </div>
           <ApproveBookingForm
             bookingId={bookingId}
+            revision={revision}
             defaultAdminNotes={adminNotes}
             onPendingChange={setIsAnyFormPending}
             scheduleActivities={scheduleActivities}
@@ -196,6 +199,7 @@ export function BookingReviewDecisionPanel({
           </div>
           <MarkNeedsMoreInfoForm
             bookingId={bookingId}
+            revision={revision}
             onPendingChange={setIsAnyFormPending}
           />
         </section>
@@ -212,6 +216,7 @@ export function BookingReviewDecisionPanel({
           </div>
           <CancelBookingForm
             bookingId={bookingId}
+            revision={revision}
             defaultAdminNotes={adminNotes}
             onPendingChange={setIsAnyFormPending}
             status={status}

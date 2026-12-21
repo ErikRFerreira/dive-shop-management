@@ -49,6 +49,7 @@ async function EditBookingPage({ params }: Props) {
       <BookingForm
         mode="edit"
         bookingId={booking.id}
+        initialRevision={booking.revision}
         availableActions={availableActions}
         initialStatus={booking.status}
         initialValues={mapBookingToFormValues(booking)}

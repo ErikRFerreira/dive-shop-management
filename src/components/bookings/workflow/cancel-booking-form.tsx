@@ -16,6 +16,7 @@ import {
 
 type CancelBookingFormProps = {
   bookingId: string;
+  revision: number;
   defaultAdminNotes?: string | null;
   status: BookingStatus;
   onPendingChange?: (pending: boolean) => void;
@@ -29,6 +30,7 @@ type CancelBookingFormProps = {
  */
 export function CancelBookingForm({
   bookingId,
+  revision,
   defaultAdminNotes,
   status,
   onPendingChange,
@@ -46,6 +48,7 @@ export function CancelBookingForm({
   return (
     <form action={formAction} className="grid gap-3">
       <input name="bookingId" type="hidden" value={bookingId} />
+      <input name="expectedRevision" type="hidden" value={revision} />
       <div className="flex gap-3 rounded-2xl border border-destructive/20 bg-destructive/5 px-4 py-3 text-sm text-muted-foreground">
         <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" />
         <p>

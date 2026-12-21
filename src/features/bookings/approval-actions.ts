@@ -32,6 +32,7 @@ import {
 } from './permissions';
 import { assertCanTransitionBookingStatus } from './status';
 import { approveBookingSchema } from './validation';
+import { staleBookingError } from './validation-messages';
 
 type ApprovableBookingActivity = {
   id: string;
@@ -104,6 +105,28 @@ function getApprovalScheduleTimeSlots(
   return Object.keys(fieldErrors).length > 0
     ? { success: false, fieldErrors }
     : { success: true, timeSlots };
+}
+
+/**
+ * Checks that the reviewer chose exactly one slot for every current activity.
+ *
+ * @param activities - Stored booking activities, empty for legacy bookings.
+ * @param timeSlots - Submitted slots keyed by activity ID or the legacy key.
+ * @returns True when the submitted keys match the activities being published.
+ */
+function hasMatchingApprovalTimeSlots(
+  activities: Pick<ApprovableBookingActivity, 'id'>[],
+  timeSlots: Map<string, ScheduleTimeSlot>,
+) {
+  const expectedKeys =
+    activities.length > 0
+      ? activities.map((activity) => activity.id)
+      : [legacyApprovalScheduleTimeSlotKey];
+
+  return (
+    timeSlots.size === expectedKeys.length &&
+    expectedKeys.every((key) => timeSlots.has(key))
+  );
 }
 
 /**
@@ -232,10 +255,11 @@ function buildScheduleItemsForApproval(
  * Publishes a pending booking to the internal schedule.
  *
  * The status update and ScheduleItem creation occur in one transaction so a
- * scheduled booking cannot exist without its schedule rows.
+ * scheduled booking cannot exist without its schedule rows. The displayed
+ * revision must still be current, so reviewers only publish details they saw.
  *
  * @param _previousState - Previous form action state supplied by React.
- * @param formData - Form payload containing booking, notes, and schedule slots.
+ * @param formData - Form payload containing booking, revision, notes, and slots.
  * @returns Workflow errors; on success, revalidates routes and redirects.
  */
 export async function approveBooking(
@@ -244,6 +268,7 @@ export async function approveBooking(
 ): Promise<BookingWorkflowActionState> {
   const validation = approveBookingSchema.safeParse({
     bookingId: formData.get('bookingId'),
+    expectedRevision: formData.get('expectedRevision'),
     adminNotes: formData.get('adminNotes'),
   });
 
@@ -272,6 +297,7 @@ export async function approveBooking(
     select: {
       id: true,
       status: true,
+      revision: true,
       requestedDate: true,
       requestedTime: true,
       requestedTimeSlot: true,
@@ -312,6 +338,10 @@ export async function approveBooking(
     };
   }
 
+  if (booking.revision !== validation.data.expectedRevision) {
+    return { formError: staleBookingError };
+  }
+
   const legacyScheduleItem = (
     booking as { scheduleItem?: { id: string } | null }
   ).scheduleItem;
@@ -321,6 +351,18 @@ export async function approveBooking(
   if (existingScheduleItems.length > 0) {
     return {
       formError: 'This booking already has a schedule item.',
+    };
+  }
+
+  if (
+    !hasMatchingApprovalTimeSlots(
+      booking.activities ?? [],
+      approvalTimeSlots.timeSlots,
+    )
+  ) {
+    return {
+      formError:
+        'The schedule slots do not match the current activities. Refresh and try again.',
     };
   }
 
@@ -373,17 +415,18 @@ export async function approveBooking(
       where: {
         id: booking.id,
         status: BookingStatus.PENDING_APPROVAL,
+        revision: validation.data.expectedRevision,
       },
       data: {
         status: BookingStatus.SCHEDULED,
+        revision: { increment: 1 },
         adminNotes,
       },
     });
 
     if (updateResult.count !== 1) {
       return {
-        formError:
-          'This booking was updated by another user. Refresh and try again.',
+        formError: staleBookingError,
       };
     }
 

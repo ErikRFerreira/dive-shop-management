@@ -22,6 +22,7 @@ import {
 
 type CancelScheduledBookingActionProps = {
   bookingId: string;
+  revision: number;
 };
 
 /**
@@ -32,6 +33,7 @@ type CancelScheduledBookingActionProps = {
  */
 export function CancelScheduledBookingAction({
   bookingId,
+  revision,
 }: CancelScheduledBookingActionProps) {
   const [open, setOpen] = useState(false);
   const [state, formAction, pending] = useActionState(
@@ -53,6 +55,7 @@ export function CancelScheduledBookingAction({
       <DialogContent>
         <form action={formAction} className="contents">
           <input name="bookingId" type="hidden" value={bookingId} />
+          <input name="expectedRevision" type="hidden" value={revision} />
           <DialogHeader>
             <DialogTitle>Cancel scheduled booking?</DialogTitle>
             <DialogDescription>

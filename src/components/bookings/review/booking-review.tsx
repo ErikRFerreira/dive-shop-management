@@ -57,6 +57,7 @@ export function BookingReview({ booking, availableActions }: BookingReviewProps)
       rail={
         <BookingReviewSidebar
           bookingId={booking.id}
+          revision={booking.revision}
           canApprove={availableActions.canApproveAndSchedule}
           canCancel={availableActions.canCancel}
           canRequestMoreInfo={availableActions.canRequestMoreInfo}

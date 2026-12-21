@@ -20,7 +20,10 @@ import {
 } from '@/generated/prisma/enums';
 import { validateNotPastShopDate } from '@/lib/operational-date';
 import { hasPersistableBookingCustomer } from './form-mappers';
-import { primaryContactMethodError } from './validation-messages';
+import {
+  bookingRevisionRequiredError,
+  primaryContactMethodError,
+} from './validation-messages';
 import type { NormalizedBookingFormValues } from './types';
 import { hasUsefulSpecialtyCourseName } from './activity-utils';
 
@@ -41,9 +44,16 @@ export type BookingIntakeValidationResult =
       formErrors: string[];
     };
 
+/** Accepts the positive booking revision that the submitting page displayed. */
+const expectedBookingRevisionSchema = z.coerce
+  .number(bookingRevisionRequiredError)
+  .int(bookingRevisionRequiredError)
+  .positive(bookingRevisionRequiredError);
+
 /** Validates the information an admin must provide when requesting follow-up. */
 export const markBookingNeedsMoreInfoSchema = z.object({
   bookingId: z.string().trim().min(1, 'Booking ID is required.'),
+  expectedRevision: expectedBookingRevisionSchema,
   needsMoreInfoReason: z
     .string()
     .trim()
@@ -53,6 +63,7 @@ export const markBookingNeedsMoreInfoSchema = z.object({
 /** Validates the booking selected for a cancellation action. */
 export const cancelBookingSchema = z.object({
   bookingId: z.string().trim().min(1, 'Booking ID is required.'),
+  expectedRevision: expectedBookingRevisionSchema,
   adminNotes: z.preprocess(
     (value) => (typeof value === 'string' ? value : ''),
     z
@@ -65,6 +76,7 @@ export const cancelBookingSchema = z.object({
 /** Validates the booking selected for the admin approval and scheduling step. */
 export const approveBookingSchema = z.object({
   bookingId: z.string().trim().min(1, 'Booking ID is required.'),
+  expectedRevision: expectedBookingRevisionSchema,
   adminNotes: z.preprocess(
     (value) => (typeof value === 'string' ? value : ''),
     z
@@ -77,11 +89,13 @@ export const approveBookingSchema = z.object({
 /** Validates the booking selected for a resubmission action. */
 export const resubmitBookingForApprovalSchema = z.object({
   bookingId: z.string().trim().min(1, 'Booking ID is required.'),
+  expectedRevision: expectedBookingRevisionSchema,
 });
 
 /** Validates the booking selected for an edit action. */
 export const updateBookingSchema = z.object({
   bookingId: z.string().trim().min(1, 'Booking ID is required.'),
+  expectedRevision: expectedBookingRevisionSchema,
 });
 
 /** Validates an admin participant status update for a scheduled booking. */

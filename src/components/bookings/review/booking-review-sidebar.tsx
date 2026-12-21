@@ -21,6 +21,7 @@ import { EMPTY_VALUE } from './booking-review-display';
 
 type BookingReviewSidebarProps = {
   bookingId: string;
+  revision: number;
   canApprove: boolean;
   canCancel: boolean;
   canRequestMoreInfo: boolean;
@@ -137,6 +138,7 @@ function ReviewReadinessRow({ item }: { item: ReviewReadinessItem }) {
  */
 export function BookingReviewSidebar({
   bookingId,
+  revision,
   canApprove,
   canCancel,
   canRequestMoreInfo,
@@ -225,6 +227,7 @@ export function BookingReviewSidebar({
           <CardContent>
             <BookingReviewDecisionPanel
               bookingId={bookingId}
+              revision={revision}
               canApprovePendingBooking={canApprove}
               canRequestMoreInfo={canRequestMoreInfo}
               canCancel={canCancel}

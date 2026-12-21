@@ -59,7 +59,7 @@ afterEach(() => {
 });
 
 test('shows an inline error and blocks whitespace-only reasons', () => {
-  render(<MarkNeedsMoreInfoForm bookingId="booking-1" />);
+  render(<MarkNeedsMoreInfoForm bookingId="booking-1" revision={3} />);
 
   const reason = screen.getByLabelText('Reason');
   const form = reason.closest('form');
@@ -81,6 +81,7 @@ test('shows optional cancellation reason capture', () => {
   render(
     <CancelBookingForm
       bookingId="booking-1"
+      revision={3}
       status={BookingStatus.PENDING_APPROVAL}
     />,
   );
@@ -104,6 +105,7 @@ test('submits cancellation through the workflow action', () => {
   render(
     <CancelBookingForm
       bookingId="booking-1"
+      revision={3}
       status={BookingStatus.PENDING_APPROVAL}
     />,
   );
@@ -123,6 +125,7 @@ test('shows cancellation pending copy and disables duplicate submission', async 
   render(
     <CancelBookingForm
       bookingId="booking-1"
+      revision={3}
       status={BookingStatus.PENDING_APPROVAL}
     />,
   );
@@ -146,6 +149,7 @@ test('submits scheduled cancellation with optional admin notes', () => {
   render(
     <CancelBookingForm
       bookingId="booking-1"
+      revision={3}
       defaultAdminNotes="Approved for morning schedule."
       status={BookingStatus.SCHEDULED}
     />,
@@ -171,6 +175,7 @@ test('submits approval through the workflow action', () => {
   render(
     <ApproveBookingForm
       bookingId="booking-1"
+      revision={3}
       defaultAdminNotes="Approved for morning schedule."
       noteDescription="Optional notes for admin review or the internal schedule."
     />,
@@ -197,6 +202,7 @@ test('renders schedule slot selectors in the approval form', () => {
   render(
     <ApproveBookingForm
       bookingId="booking-1"
+      revision={3}
       scheduleActivities={[
         {
           id: 'activity-1',
@@ -216,7 +222,7 @@ test('renders schedule slot selectors in the approval form', () => {
 
 test('shows approval pending copy and disables duplicate submission', async () => {
   mocks.approveBooking.mockReturnValue(pendingPromise());
-  render(<ApproveBookingForm bookingId="booking-1" />);
+  render(<ApproveBookingForm bookingId="booking-1" revision={3} />);
 
   const form = screen
     .getByRole('button', { name: 'Approve & Schedule' })
@@ -234,7 +240,7 @@ test('shows approval pending copy and disables duplicate submission', async () =
 });
 
 test('renders and submits resubmission through the workflow action', () => {
-  render(<ResubmitBookingForApprovalForm bookingId="booking-1" />);
+  render(<ResubmitBookingForApprovalForm bookingId="booking-1" revision={3} />);
 
   const button = screen.getByRole('button', {
     name: 'Resubmit for Approval',
@@ -250,7 +256,7 @@ test('renders and submits resubmission through the workflow action', () => {
 
 test('shows resubmission pending copy and disables duplicate submission', async () => {
   mocks.resubmitBookingForApproval.mockReturnValue(pendingPromise());
-  render(<ResubmitBookingForApprovalForm bookingId="booking-1" />);
+  render(<ResubmitBookingForApprovalForm bookingId="booking-1" revision={3} />);
 
   const form = screen
     .getByRole('button', { name: 'Resubmit for Approval' })
@@ -270,6 +276,7 @@ test('shows resubmission pending copy and disables duplicate submission', async 
 test('shows approval in the review sidebar only for approvers on pending bookings', () => {
   const baseProps = {
     bookingId: 'booking-1',
+  revision: 3,
     adminNotes: null,
     canCancel: true,
     canRequestMoreInfo: true,
@@ -315,6 +322,7 @@ test('shows compact review readiness in the review sidebar', () => {
   render(
     <BookingReviewSidebar
       bookingId="booking-1"
+      revision={3}
       adminNotes={null}
       canApprove
       canCancel
@@ -339,6 +347,7 @@ test('shows complete required readiness copy without counting optional rows', ()
   render(
     <BookingReviewSidebar
       bookingId="booking-1"
+      revision={3}
       adminNotes={null}
       canApprove
       canCancel
@@ -384,6 +393,7 @@ test('shows approval as the default progressive admin decision', () => {
   render(
     <BookingReviewSidebar
       bookingId="booking-1"
+      revision={3}
       adminNotes={null}
       canApprove
       canCancel
@@ -415,6 +425,7 @@ test('shows only cancellation decisions for needs-more-info review', () => {
   render(
     <BookingReviewSidebar
       bookingId="booking-1"
+      revision={3}
       adminNotes={null}
       canApprove={false}
       canCancel
@@ -436,6 +447,7 @@ test('switches the admin decision panel to needs-more-info only', () => {
   render(
     <BookingReviewSidebar
       bookingId="booking-1"
+      revision={3}
       adminNotes={null}
       canApprove
       canCancel
@@ -471,7 +483,7 @@ test('switches the admin decision panel to needs-more-info only', () => {
 
 test('shows needs-more-info pending copy and disables duplicate submission', async () => {
   mocks.markBookingNeedsMoreInfo.mockReturnValue(pendingPromise());
-  render(<MarkNeedsMoreInfoForm bookingId="booking-1" />);
+  render(<MarkNeedsMoreInfoForm bookingId="booking-1" revision={3} />);
 
   fireEvent.change(screen.getByLabelText('Reason'), {
     target: { value: 'Need hotel pickup details.' },
@@ -498,6 +510,7 @@ test('switches the admin decision panel to cancellation only', () => {
   render(
     <BookingReviewSidebar
       bookingId="booking-1"
+      revision={3}
       adminNotes={null}
       canApprove
       canCancel
@@ -527,6 +540,7 @@ test('shows cancellation in the review sidebar for scheduled bookings', () => {
   render(
     <BookingReviewSidebar
       bookingId="booking-1"
+      revision={3}
       adminNotes="Approved for morning schedule."
       canApprove={false}
       canCancel
@@ -541,4 +555,53 @@ test('shows cancellation in the review sidebar for scheduled bookings', () => {
     screen.queryByRole('button', { name: 'Cancel Scheduled Booking' }),
   ).not.toBeNull();
   expect(screen.queryByRole('button', { name: 'Approve & Schedule' })).toBeNull();
+});
+
+test.each([
+  [
+    'approval',
+    <ApproveBookingForm bookingId="booking-1" key="form" revision={3} />,
+    mocks.approveBooking,
+  ],
+  [
+    'cancellation',
+    <CancelBookingForm
+      bookingId="booking-1"
+      key="form"
+      revision={3}
+      status={BookingStatus.PENDING_APPROVAL}
+    />,
+    mocks.cancelBooking,
+  ],
+  [
+    'resubmission',
+    <ResubmitBookingForApprovalForm
+      bookingId="booking-1"
+      key="form"
+      revision={3}
+    />,
+    mocks.resubmitBookingForApproval,
+  ],
+])('submits the displayed revision with %s', (_label, form, action) => {
+  const { container } = render(form);
+
+  fireEvent.submit(container.querySelector('form')!);
+
+  const submitted = action.mock.calls[0][1] as FormData;
+  expect(submitted.get('bookingId')).toBe('booking-1');
+  expect(submitted.get('expectedRevision')).toBe('3');
+});
+
+test('submits the displayed revision when requesting more information', () => {
+  const { container } = render(
+    <MarkNeedsMoreInfoForm bookingId="booking-1" revision={3} />,
+  );
+
+  fireEvent.change(screen.getByLabelText('Reason'), {
+    target: { value: 'Confirm certification.' },
+  });
+  fireEvent.submit(container.querySelector('form')!);
+
+  const submitted = mocks.markBookingNeedsMoreInfo.mock.calls[0][1] as FormData;
+  expect(submitted.get('expectedRevision')).toBe('3');
 });
