@@ -79,6 +79,8 @@ export type AddScheduledBookingParticipantActionResult =
 /**
  * Converts a Zod validation error into a shape consumable by the booking workflow forms.
  *
+ * A missing booking revision has no visible field, so it becomes a form error.
+ *
  * @param error - The Zod validation error to convert.
  * @returns The converted validation error in a shape consumable by the booking workflow forms.
  */
@@ -97,6 +99,6 @@ export function getValidationErrors(error: {
 
   return {
     fieldErrors,
-    formError: flattened.formErrors[0],
+    formError: flattened.formErrors[0] ?? fieldErrors.expectedRevision?.[0],
   };
 }

@@ -11,6 +11,11 @@ import {
   UserRole,
 } from '@/generated/prisma/enums';
 import { bookingFormDefaultValues } from './form-values';
+import {
+  bookingRevisionRequiredError,
+  staleBookingEditError,
+  staleBookingError,
+} from './validation-messages';
 
 const mocks = vi.hoisted(() => ({
   bookingCustomerFindUnique: vi.fn(),
@@ -83,12 +88,37 @@ import {
 
 const initialBookingWorkflowActionState = {};
 
+/**
+ * Builds workflow form data for the revision used by booking fixtures.
+ *
+ * @param values - Submitted fields, which may override the revision.
+ * @returns Form data matching what a workflow form submits.
+ */
 function formData(values: Record<string, string>) {
   const data = new FormData();
+
+  data.set('expectedRevision', '1');
 
   Object.entries(values).forEach(([key, value]) => data.set(key, value));
 
   return data;
+}
+
+/**
+ * Builds approval form data, defaulting to the legacy booking slot.
+ *
+ * @param values - Submitted fields, including any activity slots.
+ * @returns Form data matching what the approval form submits.
+ */
+function approvalFormData(values: Record<string, string>) {
+  const hasSlots = Object.keys(values).some((key) =>
+    key.startsWith('scheduleTimeSlot:'),
+  );
+
+  return formData({
+    ...(hasSlots ? {} : { 'scheduleTimeSlot:legacy': ScheduleTimeSlot.TBD }),
+    ...values,
+  });
 }
 
 /**
@@ -130,6 +160,7 @@ function validSubmitValues(overrides = {}) {
 function persistedSubmittableBooking(overrides = {}) {
   return {
     id: 'booking-1',
+    revision: 1,
     status: BookingStatus.NEEDS_MORE_INFO,
     createdById: 'customer-service-1',
     activityType: null,
@@ -187,6 +218,7 @@ function persistedSubmittableBooking(overrides = {}) {
 function pendingApprovableBooking(overrides = {}) {
   return {
     id: 'booking-1',
+    revision: 1,
     status: BookingStatus.PENDING_APPROVAL,
     requestedDate: new Date('2026-07-14T00:00:00.000Z'),
     requestedTime: '09:00',
@@ -203,6 +235,7 @@ function pendingApprovableBooking(overrides = {}) {
 function scheduledBooking(overrides = {}) {
   return {
     id: 'booking-1',
+    revision: 1,
     status: BookingStatus.SCHEDULED,
     adminNotes: 'Approved for the morning schedule.',
     scheduleItem: { id: 'schedule-1' },
@@ -719,6 +752,7 @@ test('marks a pending booking as Needs More Info with a trimmed reason', async (
   });
   mocks.findUnique.mockResolvedValue({
     id: 'booking-1',
+    revision: 1,
     status: BookingStatus.PENDING_APPROVAL,
   });
 
@@ -735,10 +769,12 @@ test('marks a pending booking as Needs More Info with a trimmed reason', async (
   expect(mocks.updateMany).toHaveBeenCalledWith({
     where: {
       id: 'booking-1',
+      revision: 1,
       status: BookingStatus.PENDING_APPROVAL,
     },
     data: {
       status: BookingStatus.NEEDS_MORE_INFO,
+      revision: { increment: 1 },
       needsMoreInfoReason: 'Confirm the diver certification.',
     },
   });
@@ -789,7 +825,7 @@ test.each([UserRole.ADMIN, UserRole.MANAGER] as const)(
     await expect(
       approveBooking(
         initialBookingWorkflowActionState,
-        formData({
+        approvalFormData({
           bookingId: 'booking-1',
           adminNotes: ' Approved for the morning schedule. ',
         }),
@@ -807,10 +843,12 @@ test.each([UserRole.ADMIN, UserRole.MANAGER] as const)(
     expect(mocks.transaction.bookingRequest.updateMany).toHaveBeenCalledWith({
       where: {
         id: 'booking-1',
+        revision: 1,
         status: BookingStatus.PENDING_APPROVAL,
       },
       data: {
         status: BookingStatus.SCHEDULED,
+        revision: { increment: 1 },
         adminNotes: 'Approved for the morning schedule.',
       },
     });
@@ -885,7 +923,10 @@ test('approves a persisted one-day activity into one schedule item', async () =>
   await expect(
     approveBooking(
       initialBookingWorkflowActionState,
-      formData({ bookingId: 'booking-1' }),
+      approvalFormData({
+        bookingId: 'booking-1',
+        'scheduleTimeSlot:activity-1': ScheduleTimeSlot.TBD,
+      }),
     ),
   ).rejects.toThrow('redirect:/bookings/booking-1');
 
@@ -930,7 +971,7 @@ test('uses admin-selected approval slots when creating schedule items', async ()
   await expect(
     approveBooking(
       initialBookingWorkflowActionState,
-      formData({
+      approvalFormData({
         bookingId: 'booking-1',
         'scheduleTimeSlot:activity-1': ScheduleTimeSlot.PM,
       }),
@@ -963,7 +1004,7 @@ test('approves a legacy course booking using the default activity duration', asy
   await expect(
     approveBooking(
       initialBookingWorkflowActionState,
-      formData({ bookingId: 'booking-1' }),
+      approvalFormData({ bookingId: 'booking-1' }),
     ),
   ).rejects.toThrow('redirect:/bookings/booking-1');
 
@@ -1018,7 +1059,10 @@ test('approves a persisted three-day activity into consecutive schedule items', 
   await expect(
     approveBooking(
       initialBookingWorkflowActionState,
-      formData({ bookingId: 'booking-1' }),
+      approvalFormData({
+        bookingId: 'booking-1',
+        'scheduleTimeSlot:activity-1': ScheduleTimeSlot.TBD,
+      }),
     ),
   ).rejects.toThrow('redirect:/bookings/booking-1');
 
@@ -1069,7 +1113,7 @@ test.each([UserRole.CUSTOMER_SERVICE, UserRole.INSTRUCTOR] as const)(
   await expect(
     approveBooking(
       initialBookingWorkflowActionState,
-      formData({ bookingId: 'booking-1' }),
+      approvalFormData({ bookingId: 'booking-1' }),
     ),
   ).resolves.toEqual({
     formError: 'You do not have permission to approve this booking.',
@@ -1089,7 +1133,7 @@ test('uses existing internal notes for schedule notes when admin notes are blank
   await expect(
     approveBooking(
       initialBookingWorkflowActionState,
-      formData({ bookingId: 'booking-1', adminNotes: '   ' }),
+      approvalFormData({ bookingId: 'booking-1', adminNotes: '   ' }),
     ),
   ).rejects.toThrow('redirect:/bookings/booking-1');
 
@@ -1097,6 +1141,7 @@ test('uses existing internal notes for schedule notes when admin notes are blank
     expect.objectContaining({
       data: {
         status: BookingStatus.SCHEDULED,
+        revision: { increment: 1 },
         adminNotes: null,
       },
     }),
@@ -1129,7 +1174,7 @@ test.each([
   await expect(
     approveBooking(
       initialBookingWorkflowActionState,
-      formData({ bookingId: 'booking-1' }),
+      approvalFormData({ bookingId: 'booking-1' }),
     ),
   ).resolves.toEqual({
     formError: 'Only pending approval bookings can be approved.',
@@ -1151,7 +1196,7 @@ test('does not approve a booking that already has a schedule item', async () => 
   await expect(
     approveBooking(
       initialBookingWorkflowActionState,
-      formData({ bookingId: 'booking-1' }),
+      approvalFormData({ bookingId: 'booking-1' }),
     ),
   ).resolves.toEqual({
     formError: 'This booking already has a schedule item.',
@@ -1172,7 +1217,7 @@ test('does not create a duplicate schedule item if one appears inside the transa
   await expect(
     approveBooking(
       initialBookingWorkflowActionState,
-      formData({ bookingId: 'booking-1' }),
+      approvalFormData({ bookingId: 'booking-1' }),
     ),
   ).resolves.toEqual({
     formError: 'This booking already has a schedule item.',
@@ -1192,7 +1237,7 @@ test('does not create a schedule item when the approval update is stale', async 
   await expect(
     approveBooking(
       initialBookingWorkflowActionState,
-      formData({ bookingId: 'booking-1' }),
+      approvalFormData({ bookingId: 'booking-1' }),
     ),
   ).resolves.toEqual({
     formError: 'This booking was updated by another user. Refresh and try again.',
@@ -1219,7 +1264,7 @@ test.each([
     await expect(
       approveBooking(
         initialBookingWorkflowActionState,
-        formData({ bookingId: 'booking-1' }),
+        approvalFormData({ bookingId: 'booking-1' }),
       ),
     ).resolves.toEqual({
       formError: expectedError,
@@ -1239,6 +1284,7 @@ test.each([
   });
   mocks.findUnique.mockResolvedValue({
     id: 'booking-1',
+    revision: 1,
     status,
   });
 
@@ -1252,10 +1298,12 @@ test.each([
   expect(mocks.updateMany).toHaveBeenCalledWith({
     where: {
       id: 'booking-1',
+      revision: 1,
       status,
     },
     data: {
       status: BookingStatus.CANCELLED,
+      revision: { increment: 1 },
     },
   });
   expect(mocks.revalidatePath).toHaveBeenCalledWith('/bookings');
@@ -1277,6 +1325,7 @@ test('stores trimmed admin notes when cancelling a pending booking', async () =>
   });
   mocks.findUnique.mockResolvedValue({
     id: 'booking-1',
+    revision: 1,
     status: BookingStatus.PENDING_APPROVAL,
   });
 
@@ -1293,10 +1342,12 @@ test('stores trimmed admin notes when cancelling a pending booking', async () =>
   expect(mocks.updateMany).toHaveBeenCalledWith({
     where: {
       id: 'booking-1',
+      revision: 1,
       status: BookingStatus.PENDING_APPROVAL,
     },
     data: {
       status: BookingStatus.CANCELLED,
+      revision: { increment: 1 },
       adminNotes: 'Duplicate request.',
     },
   });
@@ -1324,10 +1375,12 @@ test.each([UserRole.ADMIN, UserRole.MANAGER] as const)(
     expect(mocks.updateMany).toHaveBeenCalledWith({
       where: {
         id: 'booking-1',
+        revision: 1,
         status: BookingStatus.SCHEDULED,
       },
       data: {
         status: BookingStatus.CANCELLED,
+        revision: { increment: 1 },
         adminNotes: 'Customer cancelled after scheduling.',
       },
     });
@@ -1368,6 +1421,7 @@ test('preserves existing admin notes when cancelling a scheduled booking without
     expect.objectContaining({
       data: {
         status: BookingStatus.CANCELLED,
+        revision: { increment: 1 },
       },
     }),
   );
@@ -1404,6 +1458,7 @@ test.each([
   });
   mocks.findUnique.mockResolvedValue({
     id: 'booking-1',
+    revision: 1,
     status,
   });
 
@@ -1426,6 +1481,7 @@ test('returns a recoverable error when a cancellation update is stale', async ()
   });
   mocks.findUnique.mockResolvedValue({
     id: 'booking-1',
+    revision: 1,
     status: BookingStatus.PENDING_APPROVAL,
   });
   mocks.updateMany.mockResolvedValue({ count: 0 });
@@ -1457,10 +1513,12 @@ test('allows the owner to resubmit while preserving the stored reason', async ()
   expect(mocks.updateMany).toHaveBeenCalledWith({
     where: {
       id: 'booking-1',
+      revision: 1,
       status: BookingStatus.NEEDS_MORE_INFO,
     },
     data: {
       status: BookingStatus.PENDING_APPROVAL,
+      revision: { increment: 1 },
     },
   });
 });
@@ -1550,6 +1608,7 @@ test('does not allow a non-owner Customer Service user to resubmit', async () =>
   });
   mocks.findUnique.mockResolvedValue({
     id: 'booking-1',
+    revision: 1,
     status: BookingStatus.NEEDS_MORE_INFO,
     createdById: 'customer-service-1',
   });
@@ -1574,6 +1633,7 @@ test.each([UserRole.ADMIN, UserRole.MANAGER] as const)(
     });
     mocks.findUnique.mockResolvedValue({
       id: 'booking-1',
+      revision: 1,
       status: BookingStatus.NEEDS_MORE_INFO,
       createdById: 'customer-service-1',
     });
@@ -1597,6 +1657,7 @@ test('returns a recoverable error when a workflow update is stale', async () => 
   });
   mocks.findUnique.mockResolvedValue({
     id: 'booking-1',
+    revision: 1,
     status: BookingStatus.PENDING_APPROVAL,
   });
   mocks.updateMany.mockResolvedValue({ count: 0 });
@@ -1618,6 +1679,7 @@ test('enforces edit permissions on the server for terminal bookings', async () =
   });
   mocks.findUnique.mockResolvedValue({
     id: 'booking-1',
+    revision: 1,
     status: BookingStatus.SCHEDULED,
     createdById: 'customer-service-1',
     customers: [],
@@ -1625,7 +1687,7 @@ test('enforces edit permissions on the server for terminal bookings', async () =
   });
 
   await expect(
-    updateBooking('booking-1', bookingFormDefaultValues),
+    updateBooking('booking-1', 1, bookingFormDefaultValues),
   ).resolves.toEqual({
     success: false,
     fieldErrors: {},
@@ -1645,6 +1707,7 @@ test.each([
     mocks.requireCurrentUser.mockResolvedValue({ id: userId, role });
     mocks.findUnique.mockResolvedValue({
       id: 'booking-1',
+      revision: 1,
       status: BookingStatus.DRAFT,
       createdById: 'customer-service-1',
       customers: [{ customerId: 'customer-1' }],
@@ -1652,7 +1715,7 @@ test.each([
     });
 
     await expect(
-      updateBooking('booking-1', {
+      updateBooking('booking-1', 1, {
         ...bookingFormDefaultValues,
         rawBookingText: 'Unauthorized profile edit.',
         customers: [
@@ -1683,6 +1746,7 @@ test('validates draft edits on the server before opening a transaction', async (
   });
   mocks.findUnique.mockResolvedValue({
     id: 'booking-1',
+    revision: 1,
     status: BookingStatus.DRAFT,
     createdById: 'customer-service-1',
     customers: [],
@@ -1690,7 +1754,7 @@ test('validates draft edits on the server before opening a transaction', async (
   });
 
   await expect(
-    updateBooking('booking-1', bookingFormDefaultValues),
+    updateBooking('booking-1', 1, bookingFormDefaultValues),
   ).resolves.toMatchObject({
     success: false,
     formError:
@@ -1705,6 +1769,7 @@ test('rejects paid deposits without an amount when saving draft edits', async ()
   });
   mocks.findUnique.mockResolvedValue({
     id: 'booking-1',
+    revision: 1,
     status: BookingStatus.DRAFT,
     createdById: 'customer-service-1',
     customers: [],
@@ -1712,7 +1777,7 @@ test('rejects paid deposits without an amount when saving draft edits', async ()
   });
 
   await expect(
-    updateBooking('booking-1', {
+    updateBooking('booking-1', 1, {
       ...bookingFormDefaultValues,
       rawBookingText: 'Customer said the deposit is paid.',
       depositStatus: DepositStatus.PAID,
@@ -1735,6 +1800,7 @@ test('submits a draft edit with full submit validation in the same transaction',
   });
   mocks.findUnique.mockResolvedValue({
     id: 'booking-1',
+    revision: 1,
     status: BookingStatus.DRAFT,
     createdById: 'customer-service-1',
     customers: [],
@@ -1742,7 +1808,7 @@ test('submits a draft edit with full submit validation in the same transaction',
   });
 
   await expect(
-    submitEditedBookingForApproval('booking-1', validSubmitValues()),
+    submitEditedBookingForApproval('booking-1', 1, validSubmitValues()),
   ).resolves.toEqual({
     success: true,
     redirectTo: '/bookings/booking-1',
@@ -1752,6 +1818,7 @@ test('submits a draft edit with full submit validation in the same transaction',
     expect.objectContaining({
       where: {
         id: 'booking-1',
+        revision: 1,
         status: BookingStatus.DRAFT,
       },
       data: expect.objectContaining({
@@ -1769,6 +1836,7 @@ test('validates pending approval saves with submit rules', async () => {
   });
   mocks.findUnique.mockResolvedValue({
     id: 'booking-1',
+    revision: 1,
     status: BookingStatus.PENDING_APPROVAL,
     createdById: 'customer-service-1',
     customers: [],
@@ -1776,7 +1844,7 @@ test('validates pending approval saves with submit rules', async () => {
   });
 
   await expect(
-    updateBooking('booking-1', bookingFormDefaultValues),
+    updateBooking('booking-1', 1, bookingFormDefaultValues),
   ).resolves.toMatchObject({
     success: false,
     fieldErrors: {
@@ -1795,6 +1863,7 @@ test('saves Needs More Info edits without clearing the stored reason', async () 
   });
   mocks.findUnique.mockResolvedValue({
     id: 'booking-1',
+    revision: 1,
     status: BookingStatus.NEEDS_MORE_INFO,
     createdById: 'customer-service-1',
     customers: [],
@@ -1802,7 +1871,7 @@ test('saves Needs More Info edits without clearing the stored reason', async () 
   });
 
   await expect(
-    updateBooking('booking-1', {
+    updateBooking('booking-1', 1, {
       ...bookingFormDefaultValues,
       rawBookingText: 'Updated missing detail.',
     }),
@@ -1825,6 +1894,7 @@ test('resubmits Needs More Info edits with full submit validation', async () => 
   });
   mocks.findUnique.mockResolvedValue({
     id: 'booking-1',
+    revision: 1,
     status: BookingStatus.NEEDS_MORE_INFO,
     createdById: 'customer-service-1',
     customers: [],
@@ -1832,7 +1902,7 @@ test('resubmits Needs More Info edits with full submit validation', async () => 
   });
 
   await expect(
-    resubmitEditedBookingForApproval('booking-1', validSubmitValues()),
+    resubmitEditedBookingForApproval('booking-1', 1, validSubmitValues()),
   ).resolves.toEqual({
     success: true,
     redirectTo: '/bookings/booking-1',
@@ -1855,6 +1925,7 @@ test.each([
     mocks.requireCurrentUser.mockResolvedValue({ id, role });
     mocks.findUnique.mockResolvedValue({
       id: 'booking-1',
+      revision: 1,
       status: BookingStatus.NEEDS_MORE_INFO,
       createdById: 'customer-service-1',
       customers: [],
@@ -1862,7 +1933,7 @@ test.each([
     });
 
     await expect(
-      resubmitEditedBookingForApproval('booking-1', validSubmitValues()),
+      resubmitEditedBookingForApproval('booking-1', 1, validSubmitValues()),
     ).resolves.toEqual({
       success: false,
       fieldErrors: {},
@@ -1879,6 +1950,7 @@ test('resubmits Needs More Info after adding a phone to a linked customer profil
   });
   mocks.findUnique.mockResolvedValue({
     id: 'booking-1',
+    revision: 1,
     status: BookingStatus.NEEDS_MORE_INFO,
     createdById: 'customer-service-1',
     customers: [{ customerId: 'customer-1' }],
@@ -1900,7 +1972,7 @@ test('resubmits Needs More Info after adding a phone to a linked customer profil
   });
 
   await expect(
-    resubmitEditedBookingForApproval('booking-1', values),
+    resubmitEditedBookingForApproval('booking-1', 1, values),
   ).resolves.toEqual({
     success: true,
     redirectTo: '/bookings/booking-1',
@@ -1933,6 +2005,7 @@ test('updates related booking records in one transaction without changing status
   });
   mocks.findUnique.mockResolvedValue({
     id: 'booking-1',
+    revision: 1,
     status: BookingStatus.DRAFT,
     createdById: 'customer-service-1',
     customers: [{ customerId: 'customer-1' }],
@@ -1972,7 +2045,7 @@ test('updates related booking records in one transaction without changing status
     ],
   };
 
-  await expect(updateBooking('booking-1', values)).resolves.toEqual({
+  await expect(updateBooking('booking-1', 1, values)).resolves.toEqual({
     success: true,
     redirectTo: '/bookings/booking-1',
   });
@@ -2115,6 +2188,7 @@ test('removes existing booking customer links when edit form only has an empty r
   });
   mocks.findUnique.mockResolvedValue({
     id: 'booking-1',
+    revision: 1,
     status: BookingStatus.DRAFT,
     createdById: 'customer-service-1',
     customers: [{ customerId: 'blank-customer-1' }],
@@ -2122,7 +2196,7 @@ test('removes existing booking customer links when edit form only has an empty r
   });
 
   await expect(
-    updateBooking('booking-1', {
+    updateBooking('booking-1', 1, {
       ...bookingFormDefaultValues,
       rawBookingText: 'Keep the booking draft but remove blank customer data.',
     }),
@@ -2262,5 +2336,207 @@ test('rejects selected customer IDs that no longer exist', async () => {
       'One or more selected customers no longer exist. Refresh and try again.',
   });
 
+  expect(mocks.transactionRunner).not.toHaveBeenCalled();
+});
+
+test.each([
+  ['approve', approveBooking, BookingStatus.PENDING_APPROVAL],
+  ['request more info for', markBookingNeedsMoreInfo, BookingStatus.PENDING_APPROVAL],
+  ['cancel a pending', cancelBooking, BookingStatus.PENDING_APPROVAL],
+  ['cancel a since-scheduled', cancelBooking, BookingStatus.SCHEDULED],
+] as const)(
+  'does not %s booking from an outdated page',
+  async (_label, action, status) => {
+    mocks.requireCurrentUser.mockResolvedValue({
+      id: 'admin-1',
+      role: UserRole.ADMIN,
+    });
+    mocks.findUnique.mockResolvedValue(
+      pendingApprovableBooking({ status, revision: 2 }),
+    );
+
+    await expect(
+      action(
+        initialBookingWorkflowActionState,
+        approvalFormData({
+          bookingId: 'booking-1',
+          needsMoreInfoReason: 'Need more detail.',
+        }),
+      ),
+    ).resolves.toEqual({ formError: staleBookingError });
+    expect(mocks.updateMany).not.toHaveBeenCalled();
+    expect(mocks.transactionRunner).not.toHaveBeenCalled();
+  },
+);
+
+test('does not resubmit a booking from an outdated page', async () => {
+  mocks.requireCurrentUser.mockResolvedValue({
+    id: 'customer-service-1',
+    role: UserRole.CUSTOMER_SERVICE,
+  });
+  mocks.findUnique.mockResolvedValue(
+    persistedSubmittableBooking({ revision: 2 }),
+  );
+
+  await expect(
+    resubmitBookingForApproval(
+      initialBookingWorkflowActionState,
+      formData({ bookingId: 'booking-1' }),
+    ),
+  ).resolves.toEqual({ formError: staleBookingError });
+  expect(mocks.updateMany).not.toHaveBeenCalled();
+});
+
+test.each(['', '0', '1.5', 'abc'])(
+  'rejects workflow submissions with invalid revision "%s"',
+  async (expectedRevision) => {
+    const result = await cancelBooking(
+      initialBookingWorkflowActionState,
+      formData({ bookingId: 'booking-1', expectedRevision }),
+    );
+
+    expect(result.formError).toBe(bookingRevisionRequiredError);
+    expect(mocks.findUnique).not.toHaveBeenCalled();
+  },
+);
+
+test.each([
+  ['save', updateBooking, BookingStatus.DRAFT],
+  ['submit', submitEditedBookingForApproval, BookingStatus.DRAFT],
+  ['resubmit', resubmitEditedBookingForApproval, BookingStatus.NEEDS_MORE_INFO],
+] as const)(
+  'does not %s edits loaded from an outdated revision',
+  async (_label, action, status) => {
+    mocks.requireCurrentUser.mockResolvedValue({
+      id: 'customer-service-1',
+      role: UserRole.CUSTOMER_SERVICE,
+    });
+    mocks.findUnique.mockResolvedValue({
+      id: 'booking-1',
+      status,
+      revision: 2,
+      createdById: 'customer-service-1',
+      customers: [],
+      deposits: [],
+    });
+
+    await expect(
+      action('booking-1', 1, validSubmitValues()),
+    ).resolves.toEqual({
+      success: false,
+      fieldErrors: {},
+      formError: staleBookingEditError,
+    });
+    expect(mocks.transactionRunner).not.toHaveBeenCalled();
+  },
+);
+
+test('changes no related records when another save wins the edit race', async () => {
+  mocks.requireCurrentUser.mockResolvedValue({
+    id: 'customer-service-1',
+    role: UserRole.CUSTOMER_SERVICE,
+  });
+  mocks.findUnique.mockResolvedValue({
+    id: 'booking-1',
+    status: BookingStatus.DRAFT,
+    revision: 1,
+    createdById: 'customer-service-1',
+    customers: [],
+    deposits: [{ id: 'deposit-1' }],
+  });
+  mocks.transaction.bookingRequest.updateMany.mockResolvedValue({ count: 0 });
+
+  await expect(
+    updateBooking('booking-1', 1, validSubmitValues()),
+  ).resolves.toEqual({
+    success: false,
+    fieldErrors: {},
+    formError: staleBookingEditError,
+  });
+  expect(mocks.transaction.bookingRequest.updateMany).toHaveBeenCalledWith({
+    where: { id: 'booking-1', status: BookingStatus.DRAFT, revision: 1 },
+    data: expect.objectContaining({ revision: { increment: 1 } }),
+  });
+  expect(mocks.transaction.bookingActivity.deleteMany).not.toHaveBeenCalled();
+  expect(mocks.transaction.bookingCustomer.deleteMany).not.toHaveBeenCalled();
+  expect(mocks.transaction.customer.create).not.toHaveBeenCalled();
+  expect(mocks.transaction.deposit.delete).not.toHaveBeenCalled();
+});
+
+/**
+ * Builds a pending booking with two activities on different dates.
+ *
+ * @returns An approvable booking fixture with activities 1 and 2.
+ */
+function pendingBookingWithTwoActivities() {
+  return pendingApprovableBooking({
+    activities: ['activity-1', 'activity-2'].map((id, sortOrder) => ({
+      id,
+      activityType: ActivityType.FUN_DIVE,
+      requestedDate: new Date(`2099-07-1${sortOrder + 4}T00:00:00.000Z`),
+      requestedTime: null,
+      requestedTimeSlot: ScheduleTimeSlot.TBD,
+      durationDays: 1,
+      notes: null,
+      sortOrder,
+    })),
+  });
+}
+
+test('publishes every activity with its selected slot', async () => {
+  mocks.requireCurrentUser.mockResolvedValue({
+    id: 'admin-1',
+    role: UserRole.ADMIN,
+  });
+  mocks.findUnique.mockResolvedValue(pendingBookingWithTwoActivities());
+
+  await expect(
+    approveBooking(
+      initialBookingWorkflowActionState,
+      approvalFormData({
+        bookingId: 'booking-1',
+        'scheduleTimeSlot:activity-1': ScheduleTimeSlot.AM,
+        'scheduleTimeSlot:activity-2': ScheduleTimeSlot.NIGHT,
+      }),
+    ),
+  ).rejects.toThrow('redirect:/bookings/booking-1');
+
+  expect(
+    mocks.transaction.scheduleItem.create.mock.calls.map(([{ data }]) => [
+      data.bookingActivityId,
+      data.date.toISOString().slice(0, 10),
+      data.timeSlot,
+    ]),
+  ).toEqual([
+    ['activity-1', '2099-07-14', ScheduleTimeSlot.AM],
+    ['activity-2', '2099-07-15', ScheduleTimeSlot.NIGHT],
+  ]);
+});
+
+test.each([
+  ['missing', { 'scheduleTimeSlot:activity-1': ScheduleTimeSlot.AM }],
+  [
+    'unknown',
+    {
+      'scheduleTimeSlot:activity-1': ScheduleTimeSlot.AM,
+      'scheduleTimeSlot:replaced-activity': ScheduleTimeSlot.PM,
+    },
+  ],
+])('does not approve with a %s activity slot', async (_label, slots) => {
+  mocks.requireCurrentUser.mockResolvedValue({
+    id: 'admin-1',
+    role: UserRole.ADMIN,
+  });
+  mocks.findUnique.mockResolvedValue(pendingBookingWithTwoActivities());
+
+  await expect(
+    approveBooking(
+      initialBookingWorkflowActionState,
+      approvalFormData({ bookingId: 'booking-1', ...slots }),
+    ),
+  ).resolves.toEqual({
+    formError:
+      'The schedule slots do not match the current activities. Refresh and try again.',
+  });
   expect(mocks.transactionRunner).not.toHaveBeenCalled();
 });

@@ -11,7 +11,7 @@
 
 'use client';
 
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { UseFormReturn } from 'react-hook-form';
 
 import { bookingFormDefaultValues } from '@/features/bookings/form-values';
@@ -40,14 +40,45 @@ type BookingFormAutosaveOptions =
   | {
       enabled?: boolean;
       storageKey?: string;
+      /** Saved booking revision the form was loaded from. Omit for new bookings. */
+      revision?: number;
       restoreBaseValues?: BookingFormValues;
     };
+
+/**
+ * Reads the form values from a parsed browser backup.
+ *
+ * Backups of existing bookings are tied to a revision. A backup without the
+ * current revision may predate another user's changes, so it is never restored.
+ *
+ * @param backup - Parsed localStorage value.
+ * @param revision - Revision being edited, or undefined for a new booking.
+ * @returns Restorable values, or null when the backup is invalid or outdated.
+ */
+function getRestorableValues(
+  backup: unknown,
+  revision: number | undefined,
+): Partial<BookingFormValues> | null {
+  if (!isRecord(backup)) {
+    return null;
+  }
+
+  if (revision === undefined) {
+    return backup as Partial<BookingFormValues>;
+  }
+
+  return backup.revision === revision && isRecord(backup.values)
+    ? (backup.values as Partial<BookingFormValues>)
+    : null;
+}
 
 /**
  * Restores and persists unsaved booking form values in browser localStorage.
  *
  * @param form - React Hook Form instance that owns the booking values.
- * @returns A function that removes the current unsaved browser backup.
+ * @param options - Enabled flag, or storage key, revision, and base values.
+ * @returns A function that removes the current unsaved browser backup, and
+ * whether an outdated backup was discarded instead of restored.
  * @remarks This hook is intentionally browser-only and does not implement
  * retries, synchronization, or conflict resolution.
  */
@@ -56,11 +87,13 @@ export function useBookingFormAutosave(
   options: BookingFormAutosaveOptions = true,
 ) {
   const hasRestored = useRef(false);
+  const [discardedStaleBackup, setDiscardedStaleBackup] = useState(false);
   const autosaveOptions =
     typeof options === 'boolean' ? { enabled: options } : options;
   const enabled = autosaveOptions.enabled ?? true;
   const storageKey =
     autosaveOptions.storageKey ?? NEW_BOOKING_FORM_AUTOSAVE_KEY;
+  const revision = autosaveOptions.revision;
   const restoreBaseValues =
     autosaveOptions.restoreBaseValues ?? bookingFormDefaultValues;
 
@@ -76,13 +109,30 @@ export function useBookingFormAutosave(
     let cancelled = false;
     hasRestored.current = false;
 
+    /**
+     * Backs up form changes, tagged with the revision for existing bookings.
+     *
+     * @param values - Current form values reported by React Hook Form.
+     */
+    function saveBackup(values: unknown) {
+      if (hasRestored.current) {
+        window.localStorage.setItem(
+          storageKey,
+          JSON.stringify(
+            revision === undefined ? values : { revision, values },
+          ),
+        );
+      }
+    }
+
     try {
       const savedValues = window.localStorage.getItem(storageKey);
 
       if (savedValues) {
-        const parsedValues: unknown = JSON.parse(savedValues);
+        const parsedBackup: unknown = JSON.parse(savedValues);
+        const restorableValues = getRestorableValues(parsedBackup, revision);
 
-        if (isRecord(parsedValues)) {
+        if (restorableValues) {
           queueMicrotask(() => {
             if (cancelled) {
               return;
@@ -90,23 +140,26 @@ export function useBookingFormAutosave(
 
             form.reset({
               ...restoreBaseValues,
-              ...(parsedValues as Partial<BookingFormValues>),
+              ...restorableValues,
             });
             hasRestored.current = true;
           });
 
-          const subscription = form.watch((values) => {
-            if (!hasRestored.current) {
-              return;
-            }
-
-            window.localStorage.setItem(storageKey, JSON.stringify(values));
-          });
+          const subscription = form.watch(saveBackup);
 
           return () => {
             cancelled = true;
             subscription.unsubscribe();
           };
+        }
+
+        if (revision !== undefined) {
+          queueMicrotask(() => {
+            if (!cancelled) {
+              clearAutosave();
+              setDiscardedStaleBackup(true);
+            }
+          });
         }
       }
     } catch {
@@ -115,19 +168,13 @@ export function useBookingFormAutosave(
 
     hasRestored.current = true;
 
-    const subscription = form.watch((values) => {
-      if (!hasRestored.current) {
-        return;
-      }
-
-      window.localStorage.setItem(storageKey, JSON.stringify(values));
-    });
+    const subscription = form.watch(saveBackup);
 
     return () => {
       cancelled = true;
       subscription.unsubscribe();
     };
-  }, [clearAutosave, enabled, form, restoreBaseValues, storageKey]);
+  }, [clearAutosave, enabled, form, restoreBaseValues, revision, storageKey]);
 
-  return { clearAutosave };
+  return { clearAutosave, discardedStaleBackup };
 }

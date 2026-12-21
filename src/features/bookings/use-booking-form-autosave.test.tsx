@@ -11,7 +11,10 @@ import { useForm } from 'react-hook-form';
 import { afterEach, expect, test, vi } from 'vitest';
 
 import { BookingForm } from '@/components/bookings/booking-form';
-import { submitEditedBookingForApproval } from '@/features/bookings/actions';
+import {
+  submitEditedBookingForApproval,
+  updateBooking,
+} from '@/features/bookings/actions';
 import { bookingFormDefaultValues } from '@/features/bookings/form-values';
 import type { BookingActionAvailability } from '@/features/bookings/permissions';
 import type { BookingFormValues } from '@/features/bookings/types';
@@ -179,13 +182,17 @@ test('uses edit-specific autosave in edit mode without restoring new-booking aut
   );
   window.localStorage.setItem(
     editAutosaveKey,
-    JSON.stringify({ rawBookingText: 'Unsaved edit for this booking' }),
+    JSON.stringify({
+      revision: 2,
+      values: { rawBookingText: 'Unsaved edit for this booking' },
+    }),
   );
 
   render(
     <BookingForm
       mode="edit"
       bookingId="booking-1"
+      initialRevision={2}
       availableActions={draftEditActions}
       initialStatus={BookingStatus.DRAFT}
       initialValues={{
@@ -235,6 +242,7 @@ test('persists edit mode changes to the booking-specific autosave key', async ()
     <BookingForm
       mode="edit"
       bookingId="booking-1"
+      initialRevision={2}
       availableActions={draftEditActions}
       initialStatus={BookingStatus.DRAFT}
       initialValues={{
@@ -254,7 +262,10 @@ test('persists edit mode changes to the booking-specific autosave key', async ()
   await waitFor(() => {
     expect(
       JSON.parse(window.localStorage.getItem(editAutosaveKey) ?? '{}'),
-    ).toMatchObject({ rawBookingText: 'Temporary edit' });
+    ).toMatchObject({
+      revision: 2,
+      values: { rawBookingText: 'Temporary edit' },
+    });
   });
   expect(window.localStorage.getItem(NEW_BOOKING_FORM_AUTOSAVE_KEY)).toBeNull();
 });
@@ -269,6 +280,7 @@ test('retries draft edit submission after fixing the primary contact method', as
     <BookingForm
       mode="edit"
       bookingId="booking-1"
+      initialRevision={2}
       availableActions={draftEditActions}
       initialStatus={BookingStatus.DRAFT}
       initialValues={{
@@ -321,6 +333,7 @@ test('keeps incomplete linked customers attached while staff fixes validation er
     <BookingForm
       mode="edit"
       bookingId="booking-1"
+      initialRevision={2}
       availableActions={draftEditActions}
       initialStatus={BookingStatus.DRAFT}
       initialValues={{
@@ -374,6 +387,7 @@ test('keeps incomplete linked customers attached while staff fixes validation er
   });
   expect(submitEditedBookingForApproval).toHaveBeenCalledWith(
     'booking-1',
+    2,
     expect.objectContaining({
       customers: [
         expect.objectContaining({
@@ -390,6 +404,7 @@ test('shows resubmit action only for editable Needs More Info bookings', () => {
     <BookingForm
       mode="edit"
       bookingId="booking-1"
+      initialRevision={2}
       availableActions={customerServiceNeedsMoreInfoActions}
       initialStatus={BookingStatus.NEEDS_MORE_INFO}
       initialValues={{
@@ -411,6 +426,7 @@ test('shows review instead of resubmit for a Needs More Info reviewer', () => {
     <BookingForm
       mode="edit"
       bookingId="booking-1"
+      initialRevision={2}
       availableActions={needsMoreInfoReviewerActions}
       initialStatus={BookingStatus.NEEDS_MORE_INFO}
       initialValues={bookingFormDefaultValues}
@@ -429,6 +445,7 @@ test('shows save and review actions for a pending approval reviewer', () => {
     <BookingForm
       mode="edit"
       bookingId="booking-1"
+      initialRevision={2}
       availableActions={pendingReviewerActions}
       initialStatus={BookingStatus.PENDING_APPROVAL}
       initialValues={{
@@ -451,6 +468,7 @@ test('renders no mutation actions when edit capabilities are empty', () => {
     <BookingForm
       mode="edit"
       bookingId="booking-1"
+      initialRevision={2}
       availableActions={noBookingActions}
       initialStatus={BookingStatus.PENDING_APPROVAL}
       initialValues={bookingFormDefaultValues}
@@ -463,4 +481,69 @@ test('renders no mutation actions when edit capabilities are empty', () => {
     screen.queryByRole('button', { name: 'Resubmit for Approval' }),
   ).toBeNull();
   expect(screen.queryByRole('link', { name: 'Review Booking' })).toBeNull();
+});
+
+test.each([
+  [
+    'an older revision',
+    { revision: 1, values: { rawBookingText: 'Outdated edit' } },
+  ],
+  ['no revision', { rawBookingText: 'Outdated edit' }],
+])('discards an edit backup with %s and explains why', async (_label, backup) => {
+  const editAutosaveKey = getBookingEditFormAutosaveKey('booking-1');
+  window.localStorage.setItem(editAutosaveKey, JSON.stringify(backup));
+
+  render(
+    <BookingForm
+      mode="edit"
+      bookingId="booking-1"
+      initialRevision={2}
+      availableActions={draftEditActions}
+      initialStatus={BookingStatus.DRAFT}
+      initialValues={{
+        ...bookingFormDefaultValues,
+        rawBookingText: 'Latest saved booking',
+      }}
+    />,
+  );
+
+  expect((await screen.findByRole('status')).textContent).toContain(
+    'Unsaved changes from an earlier version of this booking were discarded.',
+  );
+  expect(
+    document.querySelector<HTMLTextAreaElement>(
+      'textarea[name="rawBookingText"]',
+    )?.value,
+  ).toBe('Latest saved booking');
+  expect(window.localStorage.getItem(editAutosaveKey)).toBeNull();
+});
+
+test('submits the originally loaded revision after the route refreshes', async () => {
+  vi.mocked(updateBooking).mockResolvedValue({
+    success: false,
+    fieldErrors: {},
+    formError: 'Updated elsewhere.',
+  });
+  const props = {
+    mode: 'edit' as const,
+    bookingId: 'booking-1',
+    availableActions: draftEditActions,
+    initialStatus: BookingStatus.DRAFT,
+    initialValues: {
+      ...bookingFormDefaultValues,
+      rawBookingText: 'Saved booking',
+    },
+  };
+  const { rerender } = render(<BookingForm {...props} initialRevision={2} />);
+
+  rerender(<BookingForm {...props} initialRevision={3} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
+
+  await waitFor(() => {
+    expect(updateBooking).toHaveBeenCalledWith(
+      'booking-1',
+      2,
+      expect.objectContaining({ rawBookingText: 'Saved booking' }),
+    );
+  });
 });

@@ -52,6 +52,7 @@ type CreateBookingFormProps = {
 type EditBookingFormProps = {
   mode: 'edit';
   bookingId: string;
+  initialRevision: number;
   availableActions: BookingActionAvailability;
   initialValues: BookingFormValues;
   initialStatus: BookingStatus;
@@ -78,7 +79,10 @@ export function BookingForm(props: BookingFormProps) {
   const form = useForm<BookingFormValues>({
     defaultValues: editProps?.initialValues ?? bookingFormDefaultValues,
   });
-  const { clearAutosave } = useBookingFormAutosave(form, {
+  // Keep the revision these values came from, even if the route refreshes later.
+  const [loadedRevision] = useState(editProps?.initialRevision);
+  const { clearAutosave, discardedStaleBackup } = useBookingFormAutosave(form, {
+    revision: loadedRevision,
     storageKey: editProps
       ? getBookingEditFormAutosaveKey(editProps.bookingId)
       : NEW_BOOKING_FORM_AUTOSAVE_KEY,
@@ -175,13 +179,22 @@ export function BookingForm(props: BookingFormProps) {
       try {
         return isEdit
           ? intent === 'submit'
-            ? await submitEditedBookingForApproval(editProps!.bookingId, values)
+            ? await submitEditedBookingForApproval(
+                editProps!.bookingId,
+                loadedRevision!,
+                values,
+              )
             : intent === 'resubmit'
               ? await resubmitEditedBookingForApproval(
                   editProps!.bookingId,
+                  loadedRevision!,
                   values,
                 )
-              : await updateBooking(editProps!.bookingId, values)
+              : await updateBooking(
+                  editProps!.bookingId,
+                  loadedRevision!,
+                  values,
+                )
           : intent === 'draft'
             ? await createBookingDraft(values)
             : await submitBookingForApproval(values);
@@ -261,6 +274,15 @@ export function BookingForm(props: BookingFormProps) {
 
   const formSections = (
     <div className="space-y-6">
+      {discardedStaleBackup ? (
+        <p
+          className="rounded-lg border border-border bg-muted/30 px-4 py-3 text-sm text-muted-foreground"
+          role="status"
+        >
+          Unsaved changes from an earlier version of this booking were
+          discarded. You are viewing the latest saved details.
+        </p>
+      ) : null}
       <RawBookingSection form={form} />
       <BookingDetailsSection
         form={form}

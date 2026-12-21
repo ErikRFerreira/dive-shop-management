@@ -256,10 +256,16 @@ function BookingStatusRailCard({
         ) : null}
         <BookingDetailActions actions={actions} />
         {canCancel ? (
-          <CancelScheduledBookingAction bookingId={booking.id} />
+          <CancelScheduledBookingAction
+            bookingId={booking.id}
+            revision={booking.revision}
+          />
         ) : null}
         {canResubmit ? (
-          <ResubmitBookingForApprovalForm bookingId={booking.id} />
+          <ResubmitBookingForApprovalForm
+            bookingId={booking.id}
+            revision={booking.revision}
+          />
         ) : null}
       </CardContent>
     </Card>

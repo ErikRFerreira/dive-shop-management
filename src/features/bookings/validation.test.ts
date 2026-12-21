@@ -77,6 +77,7 @@ test('requires a booking ID and nonblank reason when requesting more information
   expect(
     markBookingNeedsMoreInfoSchema.safeParse({
       bookingId: '',
+      expectedRevision: '4',
       needsMoreInfoReason: '   ',
     }).success,
   ).toBe(false);
@@ -86,6 +87,7 @@ test('requires a booking ID when approving a booking', () => {
   expect(
     approveBookingSchema.safeParse({
       bookingId: '   ',
+      expectedRevision: '4',
       adminNotes: 'Ready to schedule.',
     }).success,
   ).toBe(false);
@@ -95,6 +97,7 @@ test('trims optional admin notes when approving a booking', () => {
   expect(
     approveBookingSchema.safeParse({
       bookingId: ' booking-1 ',
+      expectedRevision: '4',
       adminNotes: ' Ready to schedule. ',
     }),
   ).toMatchObject({
@@ -109,6 +112,7 @@ test('trims optional admin notes when approving a booking', () => {
 test('trims a valid reason when requesting more information', () => {
   const result = markBookingNeedsMoreInfoSchema.safeParse({
     bookingId: ' booking-1 ',
+    expectedRevision: '4',
     needsMoreInfoReason: ' Please confirm the diver certification. ',
   });
 

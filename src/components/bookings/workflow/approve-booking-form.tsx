@@ -24,6 +24,7 @@ export type ApprovalScheduleActivitySlot = {
 
 type ApproveBookingFormProps = {
   bookingId: string;
+  revision: number;
   defaultAdminNotes?: string | null;
   noteDescription?: string;
   noteLabel?: string;
@@ -51,6 +52,7 @@ function getApprovalScheduleTimeSlotFieldName(activityId: string) {
  */
 export function ApproveBookingForm({
   bookingId,
+  revision,
   defaultAdminNotes,
   noteLabel = 'Admin/schedule notes',
   noteDescription,
@@ -69,6 +71,7 @@ export function ApproveBookingForm({
   return (
     <form action={formAction} className="grid gap-3">
       <input name="bookingId" type="hidden" value={bookingId} />
+      <input name="expectedRevision" type="hidden" value={revision} />
       {scheduleActivities.length > 0 ? (
         <div className="grid gap-3 rounded-lg border border-border bg-muted/30 p-3">
           <div>

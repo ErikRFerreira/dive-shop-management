@@ -15,6 +15,7 @@ import {
 
 type MarkNeedsMoreInfoFormProps = {
   bookingId: string;
+  revision: number;
   onPendingChange?: (pending: boolean) => void;
 };
 
@@ -26,6 +27,7 @@ type MarkNeedsMoreInfoFormProps = {
  */
 export function MarkNeedsMoreInfoForm({
   bookingId,
+  revision,
   onPendingChange,
 }: MarkNeedsMoreInfoFormProps) {
   const [state, formAction, pending] = useActionState(
@@ -63,6 +65,7 @@ export function MarkNeedsMoreInfoForm({
       onSubmit={handleSubmit}
     >
       <input name="bookingId" type="hidden" value={bookingId} />
+      <input name="expectedRevision" type="hidden" value={revision} />
       <div className="grid gap-2">
         <label className="text-sm font-medium" htmlFor="needs-more-info-reason">
           Reason
