@@ -33,6 +33,7 @@ import {
 import { assertCanTransitionBookingStatus } from './status';
 import type { BookingFormValues } from './types';
 import { updateBookingSchema, validateBookingIntake } from './validation';
+import { staleBookingEditError } from './validation-messages';
 
 type UpdateEditableBookingOptions = {
   expectedStatus?: BookingStatus;
@@ -111,22 +112,27 @@ async function getSubmittedExistingCustomerIdError(
  * Updates an editable booking and the intake records managed by the booking form.
  *
  * @param bookingId - The ID of the booking request to update.
+ * @param expectedRevision - Booking revision the edit form was loaded from.
  * @param values - The browser-safe booking intake values to normalize, validate, and persist.
  * @param options - Optional expected status, transition, validation, and error behavior.
  * @returns A validation, authorization, or stale-update failure result; otherwise the detail path.
  */
 async function updateEditableBooking(
   bookingId: string,
+  expectedRevision: number,
   values: BookingFormValues,
   options: UpdateEditableBookingOptions = {},
 ): Promise<UpdateBookingActionResult> {
-  const bookingIdValidation = updateBookingSchema.safeParse({ bookingId });
+  const bookingIdValidation = updateBookingSchema.safeParse({
+    bookingId,
+    expectedRevision,
+  });
 
   if (!bookingIdValidation.success) {
     return {
       success: false,
       fieldErrors: {},
-      formError: bookingIdValidation.error.flatten().formErrors[0],
+      formError: bookingIdValidation.error.issues[0]?.message,
     };
   }
 
@@ -146,8 +152,7 @@ async function updateEditableBooking(
       success: false,
       fieldErrors: {},
       formError:
-        options.invalidStatusError ??
-        'This booking was updated by another user. Refresh and try again.',
+        options.invalidStatusError ?? staleBookingEditError,
     };
   }
 
@@ -179,6 +184,14 @@ async function updateEditableBooking(
       formError:
         options.permissionError ??
         'You do not have permission to edit this booking.',
+    };
+  }
+
+  if (booking.revision !== bookingIdValidation.data.expectedRevision) {
+    return {
+      success: false,
+      fieldErrors: {},
+      formError: staleBookingEditError,
     };
   }
 
@@ -220,8 +233,7 @@ async function updateEditableBooking(
     return {
       success: false,
       fieldErrors: {},
-      formError:
-        'This booking was updated by another user. Refresh and try again.',
+      formError: staleBookingEditError,
     };
   }
 
@@ -308,28 +320,32 @@ export async function submitBookingForApproval(
  * Updates an editable booking without changing its workflow status.
  *
  * @param bookingId - Booking request to update.
+ * @param expectedRevision - Booking revision the edit form was loaded from.
  * @param values - Browser-safe booking intake values to validate and persist.
  * @returns A validation, authorization, or stale-update failure; otherwise the detail path.
  */
 export async function updateBooking(
   bookingId: string,
+  expectedRevision: number,
   values: BookingFormValues,
 ): Promise<UpdateBookingActionResult> {
-  return updateEditableBooking(bookingId, values);
+  return updateEditableBooking(bookingId, expectedRevision, values);
 }
 
 /**
  * Saves edits to a draft booking and moves it into the pending approval queue.
  *
  * @param bookingId - Draft booking request to update and submit.
+ * @param expectedRevision - Booking revision the edit form was loaded from.
  * @param values - Browser-safe booking intake values to validate with submit rules.
  * @returns A validation, authorization, status, or stale-update failure; otherwise the detail path.
  */
 export async function submitEditedBookingForApproval(
   bookingId: string,
+  expectedRevision: number,
   values: BookingFormValues,
 ): Promise<UpdateBookingActionResult> {
-  return updateEditableBooking(bookingId, values, {
+  return updateEditableBooking(bookingId, expectedRevision, values, {
     expectedStatus: BookingStatus.DRAFT,
     nextStatus: BookingStatus.PENDING_APPROVAL,
     validationIntent: 'submit',
@@ -342,14 +358,16 @@ export async function submitEditedBookingForApproval(
  * Saves edits to a Needs More Info booking and returns it to pending approval.
  *
  * @param bookingId - Needs More Info booking request to update and resubmit.
+ * @param expectedRevision - Booking revision the edit form was loaded from.
  * @param values - Browser-safe booking intake values to validate with submit rules.
  * @returns A validation, authorization, status, or stale-update failure; otherwise the detail path.
  */
 export async function resubmitEditedBookingForApproval(
   bookingId: string,
+  expectedRevision: number,
   values: BookingFormValues,
 ): Promise<UpdateBookingActionResult> {
-  return updateEditableBooking(bookingId, values, {
+  return updateEditableBooking(bookingId, expectedRevision, values, {
     expectedStatus: BookingStatus.NEEDS_MORE_INFO,
     nextStatus: BookingStatus.PENDING_APPROVAL,
     validationIntent: 'submit',

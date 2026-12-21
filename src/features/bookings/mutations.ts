@@ -44,6 +44,7 @@ export async function loadEditableBooking(bookingId: string) {
     select: {
       id: true,
       status: true,
+      revision: true,
       createdById: true,
       customers: {
         select: {
@@ -241,7 +242,11 @@ export async function createBookingRequestWithIntake(
 /**
  * Updates a booking request with intake data.
  *
- * @param booking - The editable booking request.
+ * The status and revision must still match before related records are replaced,
+ * so concurrent saves cannot overwrite each other.
+ *
+ * @param booking - The editable booking request, already checked against the
+ * revision the user loaded.
  * @param bookingValues - The normalized booking form values.
  * @param nextStatus - The next status of the booking request, if any.
  * @returns A promise that resolves to true if the update was successful, or false otherwise.
@@ -256,9 +261,11 @@ export async function updateBookingRequestWithIntake(
       where: {
         id: booking.id,
         status: booking.status,
+        revision: booking.revision,
       },
       data: {
         status: nextStatus,
+        revision: { increment: 1 },
         ...mapBookingRequestIntakeData(bookingValues),
       },
     });

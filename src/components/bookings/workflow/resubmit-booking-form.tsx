@@ -13,6 +13,7 @@ import {
 
 type ResubmitBookingForApprovalFormProps = {
   bookingId: string;
+  revision: number;
 };
 
 /**
@@ -23,6 +24,7 @@ type ResubmitBookingForApprovalFormProps = {
  */
 export function ResubmitBookingForApprovalForm({
   bookingId,
+  revision,
 }: ResubmitBookingForApprovalFormProps) {
   const [state, formAction, pending] = useActionState(
     resubmitBookingForApproval,
@@ -32,6 +34,7 @@ export function ResubmitBookingForApprovalForm({
   return (
     <form action={formAction}>
       <input name="bookingId" type="hidden" value={bookingId} />
+      <input name="expectedRevision" type="hidden" value={revision} />
       <ActionError message={state.formError} />
       <PendingButton
         className="w-full"

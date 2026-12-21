@@ -31,6 +31,7 @@ import {
 type BookingRowActionsMenuProps = {
   actions: BookingRowAction[];
   bookingId: string;
+  revision: number;
 };
 
 /**
@@ -105,6 +106,7 @@ function getBookingRowActionIcon(action: BookingRowAction) {
 export function BookingRowActionsMenu({
   actions,
   bookingId,
+  revision,
 }: BookingRowActionsMenuProps) {
   const [cancelDialogOpen, setCancelDialogOpen] = useState(false);
   const [state, formAction, pending] = useActionState(
@@ -160,6 +162,7 @@ export function BookingRowActionsMenu({
         <DialogContent>
           <form action={formAction} className="contents">
             <input name="bookingId" type="hidden" value={bookingId} />
+            <input name="expectedRevision" type="hidden" value={revision} />
             <DialogHeader>
               <DialogTitle>Cancel scheduled booking?</DialogTitle>
               <DialogDescription>

@@ -118,6 +118,7 @@ model User {
 model BookingRequest {
   id                  String            @id @default(cuid())
   status              BookingStatus     @default(DRAFT)
+  revision            Int               @default(1)
   activityType        ActivityType?
   specialtyCourse     String?
   source              BookingSource?

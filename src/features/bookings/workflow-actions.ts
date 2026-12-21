@@ -32,15 +32,17 @@ import {
   markBookingNeedsMoreInfoSchema,
   resubmitBookingForApprovalSchema,
 } from './validation';
+import { staleBookingError } from './validation-messages';
 
 /**
  * Records the administrator's reason for returning a pending booking request.
  *
- * The expected status is checked during both read and write operations so a
- * stale form cannot overwrite a decision made by another reviewer.
+ * The expected status and revision are checked during both read and write
+ * operations so a stale form cannot act on details the reviewer never saw.
  *
  * @param _previousState - Previous form action state supplied by React.
- * @param formData - Payload containing `bookingId` and `needsMoreInfoReason`.
+ * @param formData - Payload containing `bookingId`, `expectedRevision`, and
+ * `needsMoreInfoReason`.
  * @returns Workflow errors; on success, revalidates routes and redirects.
  */
 export async function markBookingNeedsMoreInfo(
@@ -49,6 +51,7 @@ export async function markBookingNeedsMoreInfo(
 ): Promise<BookingWorkflowActionState> {
   const validation = markBookingNeedsMoreInfoSchema.safeParse({
     bookingId: formData.get('bookingId'),
+    expectedRevision: formData.get('expectedRevision'),
     needsMoreInfoReason: formData.get('needsMoreInfoReason'),
   });
 
@@ -69,6 +72,7 @@ export async function markBookingNeedsMoreInfo(
     select: {
       id: true,
       status: true,
+      revision: true,
     },
   });
 
@@ -81,6 +85,10 @@ export async function markBookingNeedsMoreInfo(
       formError:
         'Only pending approval bookings can be marked as needing more information.',
     };
+  }
+
+  if (booking.revision !== validation.data.expectedRevision) {
+    return { formError: staleBookingError };
   }
 
   if (
@@ -104,17 +112,18 @@ export async function markBookingNeedsMoreInfo(
     where: {
       id: booking.id,
       status: BookingStatus.PENDING_APPROVAL,
+      revision: validation.data.expectedRevision,
     },
     data: {
       status: BookingStatus.NEEDS_MORE_INFO,
+      revision: { increment: 1 },
       needsMoreInfoReason: validation.data.needsMoreInfoReason,
     },
   });
 
   if (result.count !== 1) {
     return {
-      formError:
-        'This booking was updated by another user. Refresh and try again.',
+      formError: staleBookingError,
     };
   }
 
@@ -127,9 +136,11 @@ export async function markBookingNeedsMoreInfo(
  *
  * Scheduled bookings leave active schedule views through their status change;
  * existing schedule and assignment rows remain available as historical data.
+ * A page loaded before approval or another change cannot cancel the booking.
  *
  * @param _previousState - Previous form action state supplied by React.
- * @param formData - Payload containing the booking ID and optional admin notes.
+ * @param formData - Payload containing the booking ID, displayed revision, and
+ * optional admin notes.
  * @returns Workflow errors; on success, revalidates routes and redirects.
  */
 export async function cancelBooking(
@@ -138,6 +149,7 @@ export async function cancelBooking(
 ): Promise<BookingWorkflowActionState> {
   const validation = cancelBookingSchema.safeParse({
     bookingId: formData.get('bookingId'),
+    expectedRevision: formData.get('expectedRevision'),
     adminNotes: formData.get('adminNotes'),
   });
 
@@ -158,6 +170,7 @@ export async function cancelBooking(
     select: {
       id: true,
       status: true,
+      revision: true,
       adminNotes: true,
       scheduleItems: {
         select: {
@@ -183,6 +196,10 @@ export async function cancelBooking(
     };
   }
 
+  if (booking.revision !== validation.data.expectedRevision) {
+    return { formError: staleBookingError };
+  }
+
   if (
     !canPerformBookingStatusTransition(
       currentUser,
@@ -200,6 +217,7 @@ export async function cancelBooking(
   const adminNotes = validation.data.adminNotes;
   const updateData = {
     status: BookingStatus.CANCELLED,
+    revision: { increment: 1 },
     ...(adminNotes !== null ? { adminNotes } : {}),
   };
 
@@ -207,14 +225,14 @@ export async function cancelBooking(
     where: {
       id: booking.id,
       status: booking.status,
+      revision: validation.data.expectedRevision,
     },
     data: updateData,
   });
 
   if (result.count !== 1) {
     return {
-      formError:
-        'This booking was updated by another user. Refresh and try again.',
+      formError: staleBookingError,
     };
   }
 
@@ -230,7 +248,7 @@ export async function cancelBooking(
  * existing Needs More Info reason remains available for reviewer context.
  *
  * @param _previousState - Previous form action state supplied by React.
- * @param formData - Payload containing the booking ID to resubmit.
+ * @param formData - Payload containing the booking ID and displayed revision.
  * @returns Workflow errors; on success, revalidates routes and redirects.
  */
 export async function resubmitBookingForApproval(
@@ -239,6 +257,7 @@ export async function resubmitBookingForApproval(
 ): Promise<BookingWorkflowActionState> {
   const validation = resubmitBookingForApprovalSchema.safeParse({
     bookingId: formData.get('bookingId'),
+    expectedRevision: formData.get('expectedRevision'),
   });
 
   if (!validation.success) {
@@ -297,6 +316,10 @@ export async function resubmitBookingForApproval(
     };
   }
 
+  if (booking.revision !== validation.data.expectedRevision) {
+    return { formError: staleBookingError };
+  }
+
   assertCanTransitionBookingStatus(
     booking.status,
     BookingStatus.PENDING_APPROVAL,
@@ -314,16 +337,17 @@ export async function resubmitBookingForApproval(
     where: {
       id: booking.id,
       status: BookingStatus.NEEDS_MORE_INFO,
+      revision: validation.data.expectedRevision,
     },
     data: {
       status: BookingStatus.PENDING_APPROVAL,
+      revision: { increment: 1 },
     },
   });
 
   if (result.count !== 1) {
     return {
-      formError:
-        'This booking was updated by another user. Refresh and try again.',
+      formError: staleBookingError,
     };
   }
 

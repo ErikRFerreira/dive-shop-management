@@ -24,5 +24,11 @@ export function BookingRowActions({
     return null;
   }
 
-  return <BookingRowActionsMenu actions={actions} bookingId={booking.id} />;
+  return (
+    <BookingRowActionsMenu
+      actions={actions}
+      bookingId={booking.id}
+      revision={booking.revision}
+    />
+  );
 }
