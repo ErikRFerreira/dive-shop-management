@@ -39,8 +39,8 @@ import {
   getScheduleItemsForCalendar,
   getScheduleStaffFilterOptions,
   getScheduledBookingsForSchedulePage,
-  mapScheduleItemsToCalendarEvents,
 } from '@/features/schedule/queries';
+import { mapScheduleItemsToCalendarEvents } from '@/features/schedule/mappers';
 import { serializeScheduleCalendarEvents } from '@/features/schedule/utils';
 
 const adminUser = {
